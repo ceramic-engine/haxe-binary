@@ -23,10 +23,8 @@
 package cs;
 
 /**
-	This type represents "ref" types for C# function parameters.
-	It only has effect on function parameters, and conversion to/from the referenced type is automatic.
-
-	Note: Using this type should be considered a bad practice unless overriding a native function is needed.
-**/
+ * Represents a C# `ref` parameter. Used in extern declarations to indicate
+ * that a parameter is passed by reference.
+ */
 @:semantics(reference)
-typedef Ref<T> = T;
+@:coreType extern abstract Ref<T> from T to T {}

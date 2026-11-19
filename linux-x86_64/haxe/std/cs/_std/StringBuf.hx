@@ -44,15 +44,21 @@ class StringBuf {
 		b.Append(s, pos, (len == null) ? (s.length - pos) : len);
 	}
 
-	public function addChar(c:Int):Void
-		untyped {
-			if (c >= 0x10000) {
-				b.Append(cast((c >> 10) + 0xD7C0, cs.StdTypes.Char16));
-				b.Append(cast((c & 0x3FF) + 0xDC00, cs.StdTypes.Char16));
-			} else {
-				b.Append(cast(c, cs.StdTypes.Char16));
-			}
+	public function addChar(c:Int):Void {
+		if (c >= 0x10000) {
+			// Non-BMP character - create surrogate pair
+			var high = (c >> 10) + 0xD7C0;
+			var low = (c & 0x3FF) + 0xDC00;
+			cs.Syntax.code("{0}.Append((char){1}).Append((char){2})", b, high, low);
+		} else {
+			cs.Syntax.code("{0}.Append((char){1})", b, c);
 		}
+	}
+
+	// Haxe 5 API, not part of StringBuf in 4.3
+	inline function clear():Void {
+		b = new StringBuilder();
+	}
 
 	public inline function toString():String {
 		return b.ToString();

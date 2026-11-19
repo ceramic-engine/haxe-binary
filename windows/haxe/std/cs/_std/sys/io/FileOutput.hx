@@ -22,8 +22,54 @@
 
 package sys.io;
 
-class FileOutput extends cs.io.NativeOutput {
-	function new(stream:cs.system.io.FileStream) {
-		super(stream);
+import haxe.io.Bytes;
+import haxe.io.Output;
+import cs.system.io.Stream;
+
+class FileOutput extends Output {
+	var stream:Stream;
+
+	@:allow(sys.io.File)
+	function new(stream:Stream) {
+		this.stream = stream;
+	}
+
+	override public function close() {
+		try {
+			stream.Close();
+		} catch (e:Dynamic) {
+			throw e;
+		}
+	}
+
+	override public function writeByte(c:Int):Void {
+		cs.Syntax.code("{0}.WriteByte((byte){1})", stream, c);
+	}
+
+	override public function write(s:Bytes):Void {
+		cs.Syntax.code("{0}.Write({1}, 0, {2})", stream, s.getData(), s.length);
+	}
+
+	override public function writeBytes(s:Bytes, pos:Int, len:Int):Int {
+		cs.Syntax.code("{0}.Write({1}, {2}, {3})", stream, s.getData(), pos, len);
+		return len;
+	}
+
+	public function seek(p:Int, pos:FileSeek):Void {
+		// Map Haxe FileSeek enum to C# SeekOrigin enum
+		var origin:Int = switch (pos) {
+			case SeekBegin: 0; // SeekOrigin.Begin
+			case SeekCur: 1; // SeekOrigin.Current
+			case SeekEnd: 2; // SeekOrigin.End
+		};
+		cs.Syntax.code("{0}.Seek({1}, (global::System.IO.SeekOrigin){2})", stream, p, origin);
+	}
+
+	public function tell():Int {
+		return cs.Syntax.code("(int){0}.Position", stream);
+	}
+
+	override public function flush():Void {
+		stream.Flush();
 	}
 }

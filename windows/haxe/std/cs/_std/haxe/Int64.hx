@@ -22,17 +22,17 @@
 
 package haxe;
 
-using haxe.Int64;
-
 import haxe.Int64Helper;
 
-private typedef __Int64 = cs.StdTypes.Int64;
+using haxe.Int64;
+
+private typedef __Int64 = cs.Int64;
 
 @:coreApi
 @:transitive
 abstract Int64(__Int64) from __Int64 to __Int64 {
 	public static inline function make(high:Int32, low:Int32):Int64
-		return new Int64((cast(high, __Int64) << 32) | (cast(low, __Int64) & (untyped __cs__('0xffffffffL') : Int64)));
+		return new Int64(cs.Syntax.code("((long)((long){0} << 32 | (long)(uint){1}))", high, low));
 
 	private inline function new(x:__Int64)
 		this = x;
@@ -61,18 +61,18 @@ abstract Int64(__Int64) from __Int64 to __Int64 {
 	@:from public static inline function ofInt(x:Int):Int64
 		return cast x;
 
+	@:deprecated('haxe.Int64.is() is deprecated. Use haxe.Int64.isInt64() instead')
+	inline public static function is(val:Dynamic):Bool
+		return cs.Syntax.code("{0} is long", val);
+
+	inline public static function isInt64(val:Dynamic):Bool
+		return cs.Syntax.code("{0} is long", val);
+
 	public static inline function toInt(x:Int64):Int {
-		if (x.val < 0x80000000 || x.val > 0x7FFFFFFF)
+		if (x.val < cast(-0x80000000 : Int) || x.val > 0x7FFFFFFF)
 			throw "Overflow";
 		return cast x.val;
 	}
-
-	@:deprecated('haxe.Int64.is() is deprecated. Use haxe.Int64.isInt64() instead')
-	inline public static function is(val:Dynamic):Bool
-		return Std.isOfType(val, cs.system.Int64);
-
-	inline public static function isInt64(val:Dynamic):Bool
-		return Std.isOfType(val, cs.system.Int64);
 
 	public static inline function getHigh(x:Int64):Int32
 		return cast(x.val >> 32);
@@ -106,7 +106,7 @@ abstract Int64(__Int64) from __Int64 to __Int64 {
 	public static inline function divMod(dividend:Int64, divisor:Int64):{quotient:Int64, modulus:Int64}
 		return {quotient: dividend / divisor, modulus: dividend % divisor};
 
-	private inline function toString():String
+	public inline function toString():String
 		return '$this';
 
 	public static function parseString(sParam:String):Int64 {
@@ -238,5 +238,5 @@ abstract Int64(__Int64) from __Int64 to __Int64 {
 		return a.val >> b;
 
 	@:op(A >>> B) public static inline function ushr(a:Int64, b:Int):Int64
-		return cast((a.val : cs.StdTypes.UInt64) >> b);
+		return a.val >>> b;
 }

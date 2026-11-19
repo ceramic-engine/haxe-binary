@@ -22,57 +22,26 @@
 
 package cs;
 
-import haxe.extern.Rest;
-
 /**
-	Represents a C# fixed-size Array (`T[]`)
+	Represents a C# native array (`T[]`)
 **/
-extern class NativeArray<T> extends cs.system.Array implements ArrayAccess<T> {
-	/**
-		Creates a new array with the specified elements.
+@:nativeGen extern class NativeArray<T> implements ArrayAccess<T> {
+	var length(default, null):Int;
 
-		Usage:
-		```haxe
-		var elements = NativeArray.make(1,2,3,4,5,6);
-		```
-	**/
-	static function make<T>(elements:Rest<T>):NativeArray<T>;
+	function new(size:Int):Void;
 
-	/**
-		Allocates a new array with size `len`
-	**/
-	function new(len:Int):Void;
+	@:arrayAccess function get(index:Int):T;
+	@:arrayAccess function set(index:Int, value:T):T;
 
-	/**
-		Alias to array's `Length` property. Returns the size of the array
-	**/
-	var length(get, never):Int;
-
-	extern inline private function get_length():Int
-		return this.Length;
-
-	static function Reverse(arr:cs.system.Array):Void;
-
-	/**
-		Returns an iterator so it's possible to use `for` with C#'s `NativeArray`
-	**/
-	extern inline function iterator():NativeArrayIterator<T>
-		return new NativeArrayIterator(this);
-}
-
-@:dce private class NativeArrayIterator<T> {
-	public var arr(default, null):NativeArray<T>;
-	public var idx(default, null):UInt;
-
-	inline public function new(arr) {
-		this.arr = arr;
-		this.idx = 0;
+	public static inline function ofArray<T>(arr:Array<T>):NativeArray<T> {
+		var ret = new NativeArray<T>(arr.length);
+		for (i in 0...arr.length) {
+			ret[i] = arr[i];
+		}
+		return ret;
 	}
 
-	inline public function hasNext():Bool
-		return this.idx < this.arr.Length;
-
-	inline public function next():T {
-		return this.arr[this.idx++];
+	public static inline function arraycopy<T>(src:NativeArray<T>, srcPos:Int, dest:NativeArray<T>, destPos:Int, length:Int):Void {
+		cs.Syntax.code("System.Array.Copy({0}, {1}, {2}, {3}, {4})", src, srcPos, dest, destPos, length);
 	}
 }

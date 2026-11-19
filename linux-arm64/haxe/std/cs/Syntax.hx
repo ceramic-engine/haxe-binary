@@ -1,5 +1,5 @@
 /*
- * Copyright (C)2005-2021 Haxe Foundation
+ * Copyright (C)2005-2019 Haxe Foundation
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -22,7 +22,7 @@
 
 package cs;
 
-import haxe.Rest;
+import haxe.extern.Rest;
 
 /**
 	Generate C# syntax not directly supported by Haxe.
@@ -37,20 +37,20 @@ extern class Syntax {
 
 		Additional `args` are supported to provide code interpolation, for example:
 		```haxe
-		Syntax.code("System.Console.WriteLine({0} + {1})", "hi", 42);
+		Syntax.code("Console.WriteLine({0}, {1})", "hi", 42);
 		```
 		will generate
-		```haxe
-		System.Console.WriteLine("hi" + 42);
+		```csharp
+		Console.WriteLine("hi", 42);
 		```
 
 		Emits a compilation error if the count of `args` does not match the count of placeholders in `code`.
 	**/
-	static function code(code:String, args:Rest<Dynamic>):Dynamic;
+	static function code<T>(code:String, args:Rest<Dynamic>):T;
 
 	/**
 		Inject `code` directly into generated source.
 		The same as `cs.Syntax.code` except this one does not provide code interpolation.
 	**/
-	static function plainCode(code:String):Dynamic;
+	static function plainCode<T>(code:String):T;
 }

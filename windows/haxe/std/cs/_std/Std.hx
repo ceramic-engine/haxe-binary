@@ -20,141 +20,129 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-import cs.Boot;
-import cs.Lib;
-
-using StringTools;
-
-@:coreApi @:nativeGen class Std {
+@:coreApi
+class Std {
 	@:deprecated('Std.is is deprecated. Use Std.isOfType instead.')
 	public static inline function is(v:Dynamic, t:Dynamic):Bool {
 		return isOfType(v, t);
 	}
 
 	public static function isOfType(v:Dynamic, t:Dynamic):Bool {
-		if (v == null)
+		if (v == null) {
 			return false;
-		if (t == null)
-			return false;
-		var clt = cs.Lib.as(t, cs.system.Type);
-		if (clt == null)
-			return false;
-
-		switch (clt.ToString()) {
-			case "System.Double":
-				return untyped __cs__('{0} is double || {0} is int', v);
-			case "System.Int32":
-				return cs.internal.Runtime.isInt(v);
-			case "System.Boolean":
-				return untyped __cs__('{0} is bool', v);
-			case "System.Object":
-				return true;
 		}
-
-		var vt = cs.Lib.getNativeType(v);
-
-		if (clt.IsAssignableFrom(vt))
+		if (t == null) {
+			return false;
+		}
+		// Dynamic (typeof(object)) - everything matches
+		var isDynamic:Bool = cs.Syntax.code("{0} is global::System.Type typeObj1 && typeObj1 == typeof(object)", t);
+		if (isDynamic) {
 			return true;
-
-		#if !erase_generics
-		for (iface in clt.GetInterfaces()) {
-			var g = cs.internal.Runtime.getGenericAttr(iface);
-			if (g != null && g.generic == clt) {
-				return iface.IsAssignableFrom(vt);
-			}
 		}
-		#end
-
-		return false;
+		// Special case: Haxe says Int is also Float (any numeric is a Float)
+		var isFloat:Bool = cs.Syntax.code("{0} is global::System.Type typeObj2 && typeObj2 == typeof(double)", t);
+		if (isFloat) {
+			var isNum:Bool = cs.Syntax.code("{0} is int || {0} is double || {0} is float || {0} is long", v);
+			if (isNum) return true;
+		}
+		// Special case: Int - a double/float that represents a whole number is also an Int
+		var isInt:Bool = cs.Syntax.code("{0} is global::System.Type typeObj3 && typeObj3 == typeof(int)", t);
+		if (isInt) {
+			// Native int/uint types are always Int
+			var isNativeInt:Bool = cs.Syntax.code("{0} is int || {0} is uint", v);
+			if (isNativeInt) return true;
+			// Check if double value is a whole number within Int32 range
+			var isIntegralDouble:Bool = cs.Syntax.code("{0} is double d && d >= int.MinValue && d <= int.MaxValue && d == (int)d", v);
+			if (isIntegralDouble) return true;
+			// Check if float value is a whole number within Int32 range
+			var isIntegralFloat:Bool = cs.Syntax.code("{0} is float f && f >= int.MinValue && f <= int.MaxValue && f == (int)f", v);
+			if (isIntegralFloat) return true;
+		}
+		// Class (typeof(System.Type)) - check if v is a class reference
+		var isClassType:Bool = cs.Syntax.code("{0} is global::System.Type typeObj4 && typeObj4 == typeof(global::System.Type)", t);
+		if (isClassType) {
+			return cs.Syntax.code("{0} is global::System.Type", v);
+		}
+		// t should be a System.Type (from typeof())
+		// Use C# reflection to check if v is an instance of that type
+		return cs.Syntax.code("{0} is global::System.Type typeObj && typeObj.IsInstanceOfType({1})", t, v);
 	}
 
 	public static function string(s:Dynamic):String {
-		if (s == null)
+		if (s == null) {
 			return "null";
-		if (Std.isOfType(s, Bool))
-			return cast(s, Bool) ? "true" : "false";
-
-		return s.ToString();
+		}
+		return cs.Cs.toString(s);
 	}
 
 	public static function int(x:Float):Int {
 		return cast x;
 	}
 
-	static inline function isSpaceChar(code:Int):Bool
-		return (code > 8 && code < 14) || code == 32;
-
-	static inline function isHexPrefix(cur:Int, next:Int):Bool
-		return cur == '0'.code && (next == 'x'.code || next == 'X'.code);
-
-	static inline function isDecimalDigit(code:Int):Bool
-		return '0'.code <= code && code <= '9'.code;
-
-	static inline function isHexadecimalDigit(code:Int):Bool
-		return isDecimalDigit(code) || ('a'.code <= code && code <= 'f'.code) || ('A'.code <= code && code <= 'F'.code);
-
 	public static function parseInt(x:String):Null<Int> {
 		if (x == null)
 			return null;
 
-		final len = x.length;
+		var len = x.length;
 		var index = 0;
 
-		inline function hasIndex(index:Int)
-			return index < len;
-
 		// skip whitespace
-		while (hasIndex(index)) {
-			if (!isSpaceChar(x.unsafeCodeAt(index)))
+		while (index < len) {
+			var c = StringTools.fastCodeAt(x, index);
+			if (!((c > 8 && c < 14) || c == 32))
 				break;
 			++index;
 		}
 
 		// handle sign
-		final isNegative = hasIndex(index) && {
-			final sign = x.unsafeCodeAt(index);
+		var isNegative = false;
+		if (index < len) {
+			var sign = StringTools.fastCodeAt(x, index);
 			if (sign == '-'.code || sign == '+'.code) {
+				isNegative = sign == '-'.code;
 				++index;
 			}
-			sign == '-'.code;
 		}
 
 		// handle base
-		final isHexadecimal = hasIndex(index + 1) && isHexPrefix(x.unsafeCodeAt(index), x.unsafeCodeAt(index + 1));
-		if (isHexadecimal)
-			index += 2; // skip prefix
+		var isHexadecimal = false;
+		if (index + 1 < len) {
+			var cur = StringTools.fastCodeAt(x, index);
+			var next = StringTools.fastCodeAt(x, index + 1);
+			if (cur == '0'.code && (next == 'x'.code || next == 'X'.code)) {
+				isHexadecimal = true;
+				index += 2;
+			}
+		}
 
 		// handle digits
-		final firstInvalidIndex = {
-			var cur = index;
+		var firstInvalidIndex = index;
+		while (firstInvalidIndex < len) {
+			var c = StringTools.fastCodeAt(x, firstInvalidIndex);
 			if (isHexadecimal) {
-				while (hasIndex(cur)) {
-					if (!isHexadecimalDigit(x.unsafeCodeAt(cur)))
-						break;
-					++cur;
-				}
+				if (!(('0'.code <= c && c <= '9'.code) || ('a'.code <= c && c <= 'f'.code) || ('A'.code <= c && c <= 'F'.code)))
+					break;
 			} else {
-				while (hasIndex(cur)) {
-					if (!isDecimalDigit(x.unsafeCodeAt(cur)))
-						break;
-					++cur;
-				}
+				if (!('0'.code <= c && c <= '9'.code))
+					break;
 			}
-			cur;
+			++firstInvalidIndex;
 		}
 
 		// no valid digits
 		if (index == firstInvalidIndex)
 			return null;
 
-		final result = cs.system.Convert.ToInt32(x.substring(index, firstInvalidIndex), if (isHexadecimal) 16 else 10);
-		return if (isNegative) -result else result;
+		var result = cs.Cs.parseInt(x.substring(index, firstInvalidIndex), isHexadecimal ? 16 : 10);
+		return isNegative ? -result : result;
 	}
 
 	public static function parseFloat(x:String):Float {
 		if (x == null)
 			return Math.NaN;
 		x = StringTools.ltrim(x);
+		if (x.length == 0)
+			return Math.NaN;
 		var found = false,
 			hasDot = false,
 			hasSign = false,
@@ -162,11 +150,8 @@ using StringTools;
 			hasESign = false,
 			hasEData = false;
 		var i = -1;
-		inline function getch(i:Int):Int
-			return cast((untyped x : cs.system.String)[i]);
-
 		while (++i < x.length) {
-			var chr = getch(i);
+			var chr = StringTools.fastCodeAt(x, i);
 			if (chr >= '0'.code && chr <= '9'.code) {
 				if (hasE) {
 					hasEData = true;
@@ -194,21 +179,24 @@ using StringTools;
 		if (i != x.length) {
 			x = x.substr(0, i);
 		}
-		return try cs.system.Double.Parse(x, cs.system.globalization.CultureInfo.InvariantCulture) catch (e:Dynamic) Math.NaN;
+		if (x.length == 0)
+			return Math.NaN;
+		return cs.Syntax.code("double.TryParse({0}, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out double result) ? result : double.NaN", x);
 	}
 
-	extern inline public static function downcast<T:{}, S:T>(value:T, c:Class<S>):S {
-		return cs.Lib.as(value, c);
+	inline public static function downcast<T:{}, S:T>(value:T, c:Class<S>):Null<S> {
+		return Std.isOfType(value, c) ? cast value : null;
 	}
 
 	@:deprecated('Std.instance() is deprecated. Use Std.downcast() instead.')
-	extern inline public static function instance<T:{}, S:T>(value:T, c:Class<S>):S {
+	inline public static function instance<T:{}, S:T>(value:T, c:Class<S>):Null<S> {
 		return downcast(value, c);
 	}
 
 	public static function random(x:Int):Int {
-		if (x <= 0)
+		if (x <= 0) {
 			return 0;
-		return untyped Math.rand.Next(x);
+		}
+		return Std.int(Math.random() * x);
 	}
 }

@@ -22,6 +22,8 @@
 
 package sys;
 
+import cs.system.DateTime;
+import cs.system.DateTimeKind;
 import cs.system.io.DirectoryInfo;
 import cs.system.io.File;
 import cs.system.io.Directory;
@@ -29,56 +31,78 @@ import cs.system.io.FileInfo;
 
 @:coreApi
 class FileSystem {
+	static var unixEpoch:DateTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
 	public static function exists(path:String):Bool {
 		return (File.Exists(path) || Directory.Exists(path));
 	}
 
 	public static function rename(path:String, newPath:String):Void {
-		Directory.Move(path, newPath);
+		if (isDirectory(path)) {
+			Directory.Move(path, newPath);
+		} else {
+			File.Move(path, newPath);
+		}
 	}
 
-	@:access(Date.fromNative)
 	public static function stat(path:String):FileStat {
 		if (File.Exists(path)) {
 			var fi = new FileInfo(path);
 			return {
-				gid: 0, // C# doesn't let you get this info
-				uid: 0, // same
-				atime: Date.fromNative(fi.LastAccessTime),
-				mtime: Date.fromNative(fi.LastWriteTime),
-				ctime: Date.fromNative(fi.CreationTime),
-				size: cast(fi.Length, Int), // TODO: maybe change to Int64 for Haxe 3?
-				dev: 0, // FIXME: not sure what that is
-				ino: 0, // FIXME: not sure what that is
-				nlink: 0, // FIXME: not sure what that is
-				rdev: 0, // FIXME: not sure what that is
-				mode: 0 // FIXME: not sure what that is
+				gid: 0,
+				uid: 0,
+				atime: dateFromNative(fi.LastAccessTime),
+				mtime: dateFromNative(fi.LastWriteTime),
+				ctime: dateFromNative(fi.CreationTime),
+				size: cast(fi.Length, Int),
+				dev: 0,
+				ino: 0,
+				nlink: 0,
+				rdev: 0,
+				mode: 0
 			};
 		} else if (Directory.Exists(path)) {
 			var fi = new DirectoryInfo(path);
 			return {
-				gid: 0, // C# doesn't let you get this info
-				uid: 0, // same
-				atime: Date.fromNative(fi.LastAccessTime),
-				mtime: Date.fromNative(fi.LastWriteTime),
-				ctime: Date.fromNative(fi.CreationTime),
-				size: 0, // TODO: maybe change to Int64 for Haxe 3?
-				dev: 0, // FIXME: not sure what that is
-				ino: 0, // FIXME: not sure what that is
-				nlink: 0, // FIXME: not sure what that is
-				rdev: 0, // FIXME: not sure what that is
-				mode: 0 // FIXME: not sure what that is
+				gid: 0,
+				uid: 0,
+				atime: dateFromNative(fi.LastAccessTime),
+				mtime: dateFromNative(fi.LastWriteTime),
+				ctime: dateFromNative(fi.CreationTime),
+				size: 0,
+				dev: 0,
+				ino: 0,
+				nlink: 0,
+				rdev: 0,
+				mode: 0
 			};
 		} else {
 			throw "Path '" + path + "' doesn't exist";
 		}
 	}
 
+	private static function dateFromNative(native:DateTime):Date {
+		var utc = native.ToUniversalTime();
+		var span = utc.Subtract(unixEpoch);
+		return Date.fromTime(span.TotalMilliseconds);
+	}
+
 	public static function fullPath(relPath:String):String {
-		return new FileInfo(relPath).FullName;
+		var fileInfo = new FileInfo(relPath);
+		var fullName = fileInfo.FullName;
+		// Resolve symlinks if the path is a symlink
+		var linkTarget:String = cs.Syntax.code("global::System.IO.File.ResolveLinkTarget({0}, true)?.FullName", fullName);
+		if (linkTarget != null)
+			return linkTarget;
+		var dirLinkTarget:String = cs.Syntax.code("global::System.IO.Directory.ResolveLinkTarget({0}, true)?.FullName", fullName);
+		if (dirLinkTarget != null)
+			return dirLinkTarget;
+		return fullName;
 	}
 
 	public static function absolutePath(relPath:String):String {
+		if (relPath == null)
+			return null;
 		if (haxe.io.Path.isAbsolute(relPath))
 			return relPath;
 		return haxe.io.Path.join([Sys.getCwd(), relPath]);
@@ -108,18 +132,13 @@ class FileSystem {
 	}
 
 	public static function readDirectory(path:String):Array<String> {
-		var ret = Directory.GetFileSystemEntries(path);
-		if (ret.Length > 0) {
-			var fst = ret[0];
-			var sep = "/";
-			if (fst.lastIndexOf(sep) < fst.lastIndexOf("\\"))
-				sep = "\\";
-			for (i in 0...ret.Length) {
-				var path = ret[i];
-				ret[i] = path.substr(path.lastIndexOf(sep) + 1);
-			}
+		var native = Directory.GetFileSystemEntries(path);
+		var result = new Array<String>();
+		for (i in 0...native.length) {
+			var p = native[i];
+			// Use System.IO.Path.GetFileName for reliable basename extraction
+			result.push(cs.Syntax.code("global::System.IO.Path.GetFileName({0})", p));
 		}
-
-		return cs.Lib.array(ret);
+		return result;
 	}
 }

@@ -22,28 +22,16 @@
 
 package cs;
 
-import cs.internal.FieldLookup;
-import cs.internal.Function;
-import cs.internal.HxObject;
-import cs.internal.Runtime;
-#if !erase_generics
-import cs.internal.Null;
-#end
-import cs.internal.StringExt;
-#if unsafe
-import cs.internal.BoxedPointer;
-#end
-import cs.StdTypes;
-import haxe.ds.StringMap;
-import Reflect;
-
-@:dox(hide)
+/**
+ * Bootstrap class for C# target initialization.
+ *
+ * IMPORTANT: Do NOT add runtime helper functions here!
+ * Runtime functions that are called from generated code or standard library
+ * should be placed in cs.Cs instead, which has @:keep to ensure DCE doesn't
+ * remove it when methods are called via inline C# code.
+ */
+@:keep
 class Boot {
-	@:keep public static function init():Void {
-		#if std_encoding_utf8
-			cs.system.Console.InputEncoding = new cs.system.text.UTF8Encoding();
-			cs.system.Console.OutputEncoding = new cs.system.text.UTF8Encoding();
-		#end
-		cs.Lib.applyCultureChanges();
-	}
+	// Currently empty - initialization code will be added here as needed.
+	// The generated C# code may call __hx_init__ for initialization.
 }

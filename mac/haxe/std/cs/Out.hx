@@ -23,11 +23,8 @@
 package cs;
 
 /**
-	This type represents "out" types for C# function parameters.
-	It only has effect on function parameters, and conversion to/from the referenced type is automatic.
-
-	Note: Using this type should be considered a bad practice unless overriding a native function is needed.
-**/
-@:analyzer(no_local_dce)
+ * Represents a C# `out` parameter. Used in extern declarations to indicate
+ * that a parameter is an output-only reference parameter.
+ */
 @:semantics(reference)
-typedef Out<T> = T;
+@:coreType extern abstract Out<T> from T to T {}

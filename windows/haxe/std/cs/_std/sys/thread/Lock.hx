@@ -22,58 +22,36 @@
 
 package sys.thread;
 
-import haxe.Timer;
-import cs.Lib;
-import cs.system.threading.ManualResetEvent;
-
+/**
+ * Lock implementation using BlockingCollection (like JVM uses LinkedBlockingDeque).
+ * This provides reliable cross-thread signaling for EventLoop.
+ */
+@:coreApi
 class Lock {
-	final lockObj = {};
-	final releaseEvent = new ManualResetEvent(false);
+	var _queue:Dynamic; // BlockingCollection<int>
 
-	var waitCount = 1; // initially locked
-	var releaseCount = 0;
-
-	public function new():Void {}
+	public function new() {
+		_queue = cs.Syntax.code("new global::System.Collections.Concurrent.BlockingCollection<int>()");
+	}
 
 	public function wait(?timeout:Float):Bool {
-		var myTicket;
-		// Get a ticket in queue
-		Lib.lock(lockObj, {
-			myTicket = waitCount;
-			waitCount++;
-			if (myTicket <= releaseCount) {
-				return true;
-			}
-			releaseEvent.Reset();
-		});
-
 		if (timeout == null) {
-			do {
-				releaseEvent.WaitOne();
-				if (myTicket <= releaseCount) {
-					return true;
-				}
-			} while (true);
+			// Wait indefinitely - Take blocks until an item is available
+			cs.Syntax.code("((global::System.Collections.Concurrent.BlockingCollection<int>){0}).Take()", _queue);
+			return true;
 		} else {
-			var timeoutStamp = Timer.stamp() + timeout;
-			do {
-				var secondsLeft = timeoutStamp - Timer.stamp();
-				if (secondsLeft <= 0 || !releaseEvent.WaitOne(Std.int(secondsLeft * 1000))) {
-					// Timeout. Do not occupy a place in queue anymore
-					release();
-					return false;
-				}
-				if (myTicket <= releaseCount) {
-					return true;
-				}
-			} while (true);
+			// Wait with timeout in milliseconds
+			// Cap timeout to avoid integer overflow (max ~24 days in ms)
+			var timeoutMs:Int = timeout > 2147483.0 ? 2147483647 : Std.int(timeout * 1000.0);
+			if (timeoutMs < 0)
+				timeoutMs = 0;
+			// TryTake with out parameter - use inline declaration
+			var result:Bool = cs.Syntax.code("((global::System.Collections.Concurrent.BlockingCollection<int>){0}).TryTake(out _, {1})", _queue, timeoutMs);
+			return result;
 		}
 	}
 
 	public function release():Void {
-		Lib.lock(lockObj, {
-			releaseCount++;
-			releaseEvent.Set();
-		});
+		cs.Syntax.code("((global::System.Collections.Concurrent.BlockingCollection<int>){0}).Add(0)", _queue);
 	}
 }

@@ -22,22 +22,23 @@
 
 package sys.thread;
 
-import cs.system.threading.Mutex as NativeMutex;
-
+@:coreApi
 class Mutex {
-	final native = new NativeMutex();
+	var _lock:Dynamic; // System.Threading.ReaderWriterLockSlim or object for Monitor
 
-	public function new():Void {}
-
-	public function acquire():Void {
-		native.WaitOne();
+	public function new() {
+		_lock = cs.Syntax.code("new object()");
 	}
 
 	public function tryAcquire():Bool {
-		return native.WaitOne(0);
+		return cs.Syntax.code("global::System.Threading.Monitor.TryEnter({0})", _lock);
+	}
+
+	public function acquire():Void {
+		cs.Syntax.code("global::System.Threading.Monitor.Enter({0})", _lock);
 	}
 
 	public function release():Void {
-		native.ReleaseMutex();
+		cs.Syntax.code("global::System.Threading.Monitor.Exit({0})", _lock);
 	}
 }

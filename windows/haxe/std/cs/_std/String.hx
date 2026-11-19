@@ -20,48 +20,47 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-import cs.StdTypes;
-
-@:coreApi extern class String implements ArrayAccess<Char16> {
-	@:overload private static function Compare(s1:String, s2:String):Int;
-	@:overload private static function Compare(s1:String, s2:String, kind:cs.system.StringComparison):Int;
-
-	private static function CompareOrdinal(s1:String, s2:String):Int;
-
+@:coreApi
+@:native("string")
+extern class String {
 	var length(default, null):Int;
 
 	function new(string:String):Void;
 
-	function toUpperCase():String;
+	@:native("ToUpper") function toUpperCase():String;
+	@:native("ToLower") function toLowerCase():String;
 
-	function toLowerCase():String;
+	@:runtime inline function charAt(index:Int):String {
+		return cs.StringExt.charAt(this, index);
+	}
 
-	function charAt(index:Int):String;
+	inline function charCodeAt(index:Int):Null<Int> {
+		return cs.StringExt.charCodeAt(this, index);
+	}
 
-	function charCodeAt(index:Int):Null<Int>;
+	inline function indexOf(str:String, ?startIndex:Int):Int {
+		return cs.StringExt.indexOf(this, str, startIndex);
+	}
 
-	function indexOf(str:String, ?startIndex:Int):Int;
+	@:runtime inline function lastIndexOf(str:String, ?startIndex:Int):Int {
+		return cs.StringExt.lastIndexOf(this, str, startIndex);
+	}
 
-	function lastIndexOf(str:String, ?startIndex:Int):Int;
+	@:runtime inline function split(delimiter:String):Array<String> {
+		return cs.StringExt.split(this, delimiter);
+	}
 
-	function split(delimiter:String):Array<String>;
+	@:runtime inline function substr(pos:Int, ?len:Int):String {
+		return cs.StringExt.substr(this, pos, len);
+	}
 
-	function substr(pos:Int, ?len:Int):String;
+	@:runtime inline function substring(startIndex:Int, ?endIndex:Int):String {
+		return cs.StringExt.substring(this, startIndex, endIndex);
+	}
 
-	function substring(startIndex:Int, ?endIndex:Int):String;
+	@:native("ToString") function toString():String;
 
-	function toString():String;
-
-	static function fromCharCode(code:Int):String;
-
-	private function IndexOf(value:String, startIndex:Int, comparisonType:cs.system.StringComparison):Int;
-	private function Replace(oldValue:String, newValue:String):String;
-	private function StartsWith(value:String):Bool;
-	private function EndsWith(value:String):Bool;
-	private function TrimStart():String;
-	private function TrimEnd():String;
-	private function Trim():String;
-	private function CompareTo(obj:Dynamic):Int;
-	@:overload(function(startIndex:Int):String {})
-	private function Substring(startIndex:Int, length:Int):String;
+	@:runtime static inline function fromCharCode(code:Int):String {
+		return cs.StringExt.fromCharCode(code);
+	}
 }

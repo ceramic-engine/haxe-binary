@@ -22,9 +22,6 @@
 
 package sys.io;
 
-import haxe.io.BytesInput;
-import cs.system.io.StreamReader;
-import cs.system.io.StreamWriter;
 import cs.system.diagnostics.Process as NativeProcess;
 import cs.system.diagnostics.ProcessStartInfo as NativeStartInfo;
 
@@ -52,58 +49,64 @@ class Process {
 		var native = new NativeProcess();
 		native.StartInfo.CreateNoWindow = true;
 		native.StartInfo.RedirectStandardError = native.StartInfo.RedirectStandardInput = native.StartInfo.RedirectStandardOutput = true;
-		if (args != null) {
-			// mono 4.2.1 on Windows doesn't support relative path correctly
+		native.StartInfo.UseShellExecute = false;
+		// Check if we need to unset any environment variables
+		// In .NET AOT, ProcessStartInfo.Environment modifications don't work reliably,
+		// so we use `env -u VAR` to unset variables before running the command
+		var removedVars = Sys.getRemovedEnvVars();
+		// Check if there are actually any removed vars
+		var hasRemovedVars = false;
+		if (removedVars != null) {
+			for (_ in removedVars.keys()) {
+				hasRemovedVars = true;
+				break;
+			}
+		}
+		var needsEnvWrapper = hasRemovedVars && Sys.systemName() != "Windows";
+		if (needsEnvWrapper && args != null) {
+			// Use /usr/bin/env -u VAR to unset environment variables
+			// This avoids shell escaping issues by passing arguments directly via ArgumentList
+			native.StartInfo.FileName = "/usr/bin/env";
+			var startInfo = native.StartInfo;
+			// Add -u for each removed var
+			for (key in removedVars.keys()) {
+				cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, "-u");
+				cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, key);
+			}
+			// Add the command - resolve path if needed
+			if (cmd.indexOf("/") != -1 || cmd.indexOf("\\") != -1)
+				cmd = sys.FileSystem.fullPath(cmd);
+			cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, cmd);
+			// Add all arguments
+			for (arg in args) {
+				cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, arg);
+			}
+		} else if (args != null) {
+			// Use ArgumentList collection (like JVM/Python) - no escaping needed
 			if (cmd.indexOf("/") != -1 || cmd.indexOf("\\") != -1)
 				cmd = sys.FileSystem.fullPath(cmd);
 			native.StartInfo.FileName = cmd;
-			native.StartInfo.UseShellExecute = false;
-			native.StartInfo.Arguments = buildArgumentsString(args);
+			var startInfo = native.StartInfo;
+			for (arg in args) {
+				cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, arg);
+			}
 		} else {
+			// Shell command - use /bin/sh -c (or cmd.exe /C on Windows)
 			switch (Sys.systemName()) {
 				case "Windows":
 					native.StartInfo.FileName = switch (Sys.getEnv("COMSPEC")) {
 						case null: "cmd.exe";
-						case var comspec: comspec;
+						case comspec: comspec;
 					}
 					native.StartInfo.Arguments = '/C "$cmd"';
 				case _:
 					native.StartInfo.FileName = "/bin/sh";
-					native.StartInfo.Arguments = buildArgumentsString(["-c", cmd]);
+					var startInfo = native.StartInfo;
+					cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, "-c");
+					cs.Syntax.code("{0}.ArgumentList.Add({1})", startInfo, cmd);
 			}
-			native.StartInfo.UseShellExecute = false;
 		}
 		return native;
-	}
-
-	private static function buildArgumentsString(args:Array<String>):String {
-		return switch (Sys.systemName()) {
-			case "Windows":
-				[
-					for (a in args)
-						haxe.SysTools.quoteWinArg(a, false)
-				].join(" ");
-			case _:
-				// mono uses a slightly different quoting/escaping rule...
-				// https://bugzilla.xamarin.com/show_bug.cgi?id=19296
-				[
-					for (arg in args) {
-						var b = new StringBuf();
-						b.add('"');
-						for (i in 0...arg.length) {
-							var c = arg.charCodeAt(i);
-							switch (c) {
-								case '"'.code | '\\'.code:
-									b.addChar('\\'.code);
-								case _: // pass
-							}
-							b.addChar(c);
-						}
-						b.add('"');
-						b.toString();
-					}
-				].join(" ");
-		}
 	}
 
 	public function getPid():Int {

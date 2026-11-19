@@ -20,15 +20,9 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-import cs.Lib;
-import cs.internal.HxObject;
-import cs.internal.Runtime;
-import cs.internal.Function;
-import cs.Flags;
-import cs.system.Object;
-import cs.system.reflection.*;
-
-using StringTools;
+import cs.HaxeDynamicObject;
+import cs.HaxeFunction;
+import cs.HaxeObject;
 
 enum ValueType {
 	TNull;
@@ -42,303 +36,461 @@ enum ValueType {
 	TUnknown;
 }
 
-@:coreApi class Type {
-	public static function getClass<T>(o:T):Class<T> {
-		if (Object.ReferenceEquals(o, null) || Std.isOfType(o, DynamicObject) || Std.isOfType(o, cs.system.Type))
+@:coreApi
+class Type {
+	public static function getClass<T>(o:T):Null<Class<T>> {
+		if (o == null)
 			return null;
-
-		return cast cs.Lib.getNativeType(o);
+		// Classes and enums are not instances
+		if (Std.isOfType(o, Class) || Std.isOfType(o, Enum))
+			return null;
+		// Dynamic objects don't have a class
+		if (Std.isOfType(o, HaxeDynamicObject))
+			return null;
+		// Check if it's an enum value (has _hx_index field)
+		if (isEnumValue(o))
+			return null;
+		// Return the class - GetType() returns System.Type which is Class<T> in Haxe
+		return cs.Syntax.code("((object){0}).GetType()", o);
 	}
 
-	public static function getEnum(o:EnumValue):Enum<Dynamic> {
-		if (Std.isOfType(o, HxEnum))
-			return cast cs.Lib.getNativeType(o).BaseType; // enum constructors are subclasses of an enum type
-		else if (Std.isOfType(o, cs.system.Enum))
-			return cast cs.Lib.getNativeType(o);
-		return null;
+	public static function getEnum(o:EnumValue):Null<Enum<Dynamic>> {
+		if (o == null)
+			return null;
+		// Check if it's an enum value by checking for _hx_index
+		if (!isEnumValue(o))
+			return null;
+		if (isNativeEnumValue(o))
+			return cs.Syntax.code("((object){0}).GetType()", o);
+		// Get the base type (the enum type is the superclass)
+		return cs.Syntax.code("((object){0}).GetType().BaseType", o);
 	}
 
-	public static function getSuperClass(c:Class<Dynamic>):Class<Dynamic> {
-		var base = Lib.toNativeType(c).BaseType;
-		if (Object.ReferenceEquals(base, null) || base.ToString() == "haxe.lang.HxObject" || base.ToString() == "System.Object")
+	public static function getSuperClass(c:Class<Dynamic>):Null<Class<Dynamic>> {
+		if (c == null)
 			return null;
-		return Lib.fromNativeType(base);
+		// String and basic types don't have a Haxe superclass
+		if (c == cast String)
+			return null;
+		// c is System.Type - access BaseType directly
+		var baseType:Class<Dynamic> = cs.Syntax.code("((global::System.Type){0}).BaseType", c);
+		if (baseType == null)
+			return null;
+		// Don't return System.Object as superclass
+		var baseTypeName:String = cs.Syntax.code("((global::System.Type){0}).FullName", baseType);
+		if (baseTypeName == "System.Object" || baseTypeName == "haxe.lang.HaxeObject")
+			return null;
+		return baseType;
 	}
 
 	public static function getClassName(c:Class<Dynamic>):String {
-		var ret = Lib.toNativeType(c).ToString();
-		#if no_root
-		if (ret.length > 10 && StringTools.startsWith(ret, "haxe.root."))
-			ret = ret.substr(10);
-		#end
-
-		return switch (ret) {
-			// TODO: are those really needed?
-			case "System.Int32": "Int";
-			case "System.Double": "Float";
-			case "System.String": "String";
-			case "System.Boolean": "Bool";
-			case "System.Object": "Dynamic";
-			case "System.Type": "Class";
-			default: cast(ret, cs.system.String).Split(cs.NativeArray.make(("`".code : cs.StdTypes.Char16)))[0];
-		}
+		if (c == null)
+			return null;
+		// c is already System.Type in C# - access FullName directly
+		var name:String = cs.Syntax.code("((global::System.Type){0}).FullName", c);
+		// Remove haxe.root. prefix
+		if (name.indexOf("haxe.root.") == 0)
+			return name.substr(10);
+		// Handle System.String -> String
+		if (name == "System.String")
+			return "String";
+		return name;
 	}
 
 	public static function getEnumName(e:Enum<Dynamic>):String {
-		var ret = Lib.toNativeType(cast e).ToString();
-		#if no_root
-		if (ret.length > 10 && StringTools.startsWith(ret, "haxe.root."))
-			ret = ret.substr(10);
-		#end
-		return ret;
+		if (e == null)
+			return null;
+		// e is already System.Type in C# - access FullName directly
+		var name:String = cs.Syntax.code("((global::System.Type){0}).FullName", e);
+		// Remove haxe.root. prefix
+		if (name.indexOf("haxe.root.") == 0)
+			return name.substr(10);
+		return name;
 	}
 
-	public static function resolveClass(name:String):Class<Dynamic> {
-		#if no_root
-		if (name.indexOf(".") == -1)
-			name = "haxe.root." + name;
-		#end
-		var t = cs.system.Type._GetType(name);
-		#if !CF
-		if (Object.ReferenceEquals(t, null)) {
-			var all = cs.system.AppDomain.CurrentDomain.GetAssemblies().GetEnumerator();
-			while (all.MoveNext()) {
-				var t2:cs.system.reflection.Assembly = all.Current;
-				t = t2.GetType(name);
-				if (!Object.ReferenceEquals(t, null))
-					break;
-			}
-		}
-		#end
-		if (Object.ReferenceEquals(t, null)) {
-			switch (name) {
-				case #if no_root "haxe.root.Int" #else "Int" #end:
-					return cast Int;
-				case #if no_root "haxe.root.Float" #else "Float" #end:
-					return cast Float;
-				case #if no_root "haxe.root.Class" #else "Class" #end:
-					return cast Class;
-				case #if no_root "haxe.root.Dynamic" #else "Dynamic" #end:
-					return cast Dynamic;
-				case #if no_root "haxe.root.String" #else "String" #end:
-					return cast String;
-				case #if no_root "haxe.root.Bool" #else "Bool" #end:
-					return cast Bool;
-				default:
-					return null;
-			}
-		#if !erase_generics
-		}
-		else if (t.IsInterface && cast(IGenericObject, cs.system.Type).IsAssignableFrom(t)) {
-			for (attr in t.GetCustomAttributes(true)) {
-				var g = cs.Lib.as(attr, cs.internal.HxObject.GenericInterface);
-				if (g != null)
-					return Lib.fromNativeType(g.generic);
-			}
-
-			return Lib.fromNativeType(t);
-		#end
-		} else {
-			return Lib.fromNativeType(t);
-		}
+	@:csAttribute("global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage(\"AOT\", \"IL2057\", Justification = \"Inherent to dynamic type resolution\")")
+	public static function resolveClass(name:String):Null<Class<Dynamic>> {
+		if (name == null)
+			return null;
+		// Try common mappings first
+		if (name == "String")
+			return cast String;
+		// Try with haxe.root prefix
+		var fullName = name.indexOf(".") == -1 ? "haxe.root." + name : name;
+		var nativeType:Class<Dynamic> = cs.Syntax.code("global::System.Type.GetType({0})", fullName);
+		if (nativeType != null)
+			return nativeType;
+		// Try without prefix
+		nativeType = cs.Syntax.code("global::System.Type.GetType({0})", name);
+		return nativeType;
 	}
 
-	public static function resolveEnum(name:String):Enum<Dynamic> {
-		var t = Lib.toNativeType(resolveClass(name));
-		if (!Object.ReferenceEquals(t, null)
-			&& untyped t.BaseType.Equals(Lib.toNativeType(cs.system.Enum)) || Lib.toNativeType(HxEnum).IsAssignableFrom(t))
-			return cast t;
+	public static function resolveEnum(name:String):Null<Enum<Dynamic>> {
+		var c = resolveClass(name);
+		if (c == null)
+			return null;
+		// Check if it's a Haxe enum (inherits from HaxeEnum) or native C# enum
+		var isHaxeEnum:Bool = cs.Syntax.code("typeof(global::haxe.lang.HaxeEnum).IsAssignableFrom((global::System.Type){0})", c);
+		var isNativeEnum:Bool = cs.Syntax.code("((global::System.Type){0}).IsEnum", c);
+		if (isHaxeEnum || isNativeEnum)
+			return cast c;
 		return null;
 	}
 
 	public static function createInstance<T>(cl:Class<T>, args:Array<Dynamic>):T {
-		if (Object.ReferenceEquals(cl, String))
-			return args[0];
-		var t = Lib.toNativeType(cl);
-		if (t.IsInterface) {
-			// may be generic
-			t = Lib.toNativeType(resolveClass(getClassName(cl)));
+		if (cl == null)
+			return null;
+		var argLen = (args == null) ? 0 : args.length;
+		// Build native args array
+		var nativeArgs:Dynamic = cs.Syntax.code("new object[{0}]", argLen);
+		for (i in 0...argLen) {
+			cs.Syntax.code("((object[]){0})[{1}] = {2}", nativeArgs, i, args[i]);
 		}
-		var ctors = t.GetConstructors();
-		return Runtime.callMethod(null, cast ctors, ctors.Length, cs.Lib.nativeArray(args, true));
+		// Use AOT-safe registry-based factory (falls back to Activator for non-Haxe types)
+		return cast cs.Syntax.code("global::haxe.lang.HaxeReflection.create((global::System.Type){0}, (object[]){1})", cl, nativeArgs);
 	}
 
-	// cache empty constructor arguments so we don't allocate it on each createEmptyInstance call
-	@:protected @:readOnly static var __createEmptyInstance_EMPTY_ARGS = cs.NativeArray.make((cs.internal.Runtime.EmptyObject.EMPTY : Any));
-
 	public static function createEmptyInstance<T>(cl:Class<T>):T {
-		var t = Lib.toNativeType(cl);
-
-		if (cs.system.Object.ReferenceEquals(t, String))
-			#if erase_generics
-			return untyped "";
-			#else
-			return untyped __cs__("(T)(object){0}", "");
-			#end
-
-		var res = try cs.system.Activator.CreateInstance(t,
-			__createEmptyInstance_EMPTY_ARGS) catch (_:cs.system.MissingMemberException) cs.system.Activator.CreateInstance(t);
-
-		#if erase_generics
-		return res;
-		#else
-		return untyped __cs__("(T){0}", res);
-		#end
+		if (cl == null)
+			return null;
+		// Use AOT-safe registry-based factory (falls back to GetUninitializedObject for non-Haxe types)
+		return cast cs.Syntax.code("global::haxe.lang.HaxeReflection.createEmpty((global::System.Type){0})", cl);
 	}
 
 	public static function createEnum<T>(e:Enum<T>, constr:String, ?params:Array<Dynamic>):T {
+		if (e == null)
+			return null;
+		if (isNativeEnum(e)) {
+			if (params != null && params.length > 0)
+				throw "Invalid number of arguments for " + constr;
+			if (nativeEnumConstructs(e).indexOf(constr) < 0)
+				throw "Invalid constructor " + constr;
+			return cs.Syntax.code("global::System.Enum.Parse((global::System.Type){0}, {1})", e, constr);
+		}
+
+		// Use AOT-safe registry: _hx_getEnumConstructor returns either:
+		// - The singleton enum value directly (for parameterless constructors)
+		// - A ConstructorFunction (for parametric constructors)
+		var constructorOrValue:Dynamic = cs.Syntax.code("global::haxe.lang.HaxeReflection.getField((global::System.Type){0}, {1})", e, constr);
+		if (constructorOrValue == null)
+			throw "Invalid constructor " + constr;
+
 		if (params == null || params.length == 0) {
-			var ret = cs.internal.Runtime.slowGetField(e, constr, true);
-			if (Reflect.isFunction(ret))
-				throw 'Constructor $constr needs parameters';
-			return ret;
+			// For parameterless constructors, the result is the singleton value directly
+			// Check if it's already an enum value (not a ConstructorFunction)
+			if (isEnumValue(constructorOrValue)) {
+				return cast constructorOrValue;
+			}
+			// It's a ConstructorFunction for a parametric constructor called with no args - error
+			throw "Invalid number of arguments for " + constr;
 		} else {
-			return cs.internal.Runtime.slowCallField(e, constr, cs.Lib.nativeArray(params, true));
+			// For parametric constructors, get the ConstructorFunction and call create()
+			// Check if result is a ConstructorFunction
+			var isCtorFunc:Bool = cs.Syntax.code("{0} is global::haxe.lang.ConstructorFunction", constructorOrValue);
+			if (!isCtorFunc) {
+				// Parameterless constructor was called with params - this is an error
+				throw "Invalid number of arguments for " + constr;
+			}
+			// Build native args array
+			var paramsArray:Array<Dynamic> = params;
+			var nativeArgs:Dynamic = cs.Syntax.code("new object[{0}]", paramsArray.length);
+			for (i in 0...paramsArray.length) {
+				cs.Syntax.code("((object[]){0})[{1}] = {2}", nativeArgs, i, paramsArray[i]);
+			}
+			return cast cs.Syntax.code("((global::haxe.lang.ConstructorFunction){0}).create((object[]){1})", constructorOrValue, nativeArgs);
 		}
 	}
 
 	public static function createEnumIndex<T>(e:Enum<T>, index:Int, ?params:Array<Dynamic>):T {
-		var constr = getEnumConstructs(e);
-		return createEnum(e, constr[index], params);
+		var constructs = getEnumConstructs(e);
+		if (index < 0 || index >= constructs.length)
+			return null;
+		return createEnum(e, constructs[index], params);
 	}
 
 	public static function getInstanceFields(c:Class<Dynamic>):Array<String> {
-		if (c == String)
-			return cs.internal.StringExt.StringRefl.fields;
-
-		var c = cs.Lib.toNativeType(c);
-		var ret = [];
-		var mis = c.GetMembers(new cs.Flags(BindingFlags.Public) | BindingFlags.Instance | BindingFlags.FlattenHierarchy);
-		for (i in 0...mis.Length) {
-			var i = mis[i];
-			if (Std.isOfType(i, PropertyInfo))
-				continue;
-			var n = i.Name;
-			if (!n.startsWith('__hx_') && n.fastCodeAt(0) != '.'.code) {
-				switch (n) {
-					case 'Equals' | 'ToString' | 'GetHashCode' | 'GetType':
-					case _:
-						ret.push(n);
+		if (c == null)
+			return [];
+		#if cs.aot
+		// AOT mode: walk up the class hierarchy collecting instance field names from the registry
+		var result:Array<String> = [];
+		var current = c;
+		while (current != null) {
+			var names:cs.NativeArray<String> = cs.Syntax.code("global::haxe.lang.HaxeReflection.getInstanceFieldNames((global::System.Type){0})", current);
+			if (names != null) {
+				for (i in 0...names.length) {
+					if (result.indexOf(names[i]) == -1)
+						result.push(names[i]);
 				}
 			}
+			current = getSuperClass(current);
 		}
-		return ret;
+		return result;
+		#else
+		// JIT mode: walk hierarchy using C# reflection with DeclaredOnly per class
+		var result:Array<String> = [];
+		var current = c;
+		while (current != null) {
+			var members:cs.NativeArray<Dynamic> = cs.Syntax.code("((global::System.Type){0}).GetMembers(global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.DeclaredOnly)", current);
+			var count:Int = cs.Syntax.code("((global::System.Reflection.MemberInfo[]){0}).Length", members);
+			for (i in 0...count) {
+				var member:Dynamic = cs.Syntax.code("((global::System.Reflection.MemberInfo[]){0})[{1}]", members, i);
+				var isConstructor:Bool = cs.Syntax.code("{0} is global::System.Reflection.ConstructorInfo", member);
+				if (isConstructor)
+					continue;
+				// Skip compiler-generated property/event accessor methods (get_X, set_X, add_X, remove_X)
+				var isSpecialMethod:Bool = cs.Syntax.code("{0} is global::System.Reflection.MethodInfo mi && mi.IsSpecialName", member);
+				if (isSpecialMethod)
+					continue;
+				var name:String = cs.Syntax.code("((global::System.Reflection.MemberInfo){0}).Name", member);
+				if (StringTools.startsWith(name, "_hx_"))
+					continue;
+				if (name.charCodeAt(0) == ".".code)
+					continue;
+				if (result.indexOf(name) == -1)
+					result.push(name);
+			}
+			current = getSuperClass(current);
+		}
+		return result;
+		#end
 	}
 
 	public static function getClassFields(c:Class<Dynamic>):Array<String> {
-		if (Object.ReferenceEquals(c, String)) {
-			return ['fromCharCode'];
+		if (c == null)
+			return [];
+		#if cs.aot
+		// AOT mode: use pre-allocated field name arrays from registry
+		var fieldNames:cs.NativeArray<String> = cs.Syntax.code("global::haxe.lang.HaxeReflection.getClassFieldNames((global::System.Type){0})", c);
+		if (fieldNames != null) {
+			var result:Array<String> = [];
+			for (i in 0...fieldNames.length) {
+				result.push(fieldNames[i]);
+			}
+			return result;
 		}
-
-		var ret = [];
-		var infos = Lib.toNativeType(c).GetMembers(new Flags(BindingFlags.Public) | BindingFlags.Static);
-		for (i in 0...infos.Length) {
-			var name = infos[i].Name;
-			if (!name.startsWith('__hx_')) {
-				ret.push(name);
+		return [];
+		#else
+		// JIT mode: use C# reflection to enumerate static members
+		var result:Array<String> = [];
+		var members:cs.NativeArray<Dynamic> = cs.Syntax.code("((global::System.Type){0}).GetMembers(global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Static | global::System.Reflection.BindingFlags.DeclaredOnly)", c);
+		var count:Int = cs.Syntax.code("((global::System.Reflection.MemberInfo[]){0}).Length", members);
+		for (i in 0...count) {
+			var member:Dynamic = cs.Syntax.code("((global::System.Reflection.MemberInfo[]){0})[{1}]", members, i);
+			var isConstructor:Bool = cs.Syntax.code("{0} is global::System.Reflection.ConstructorInfo", member);
+			if (isConstructor)
+				continue;
+			var isSpecialMethod:Bool = cs.Syntax.code("{0} is global::System.Reflection.MethodInfo mi && mi.IsSpecialName", member);
+			if (isSpecialMethod)
+				continue;
+			var name:String = cs.Syntax.code("((global::System.Reflection.MemberInfo){0}).Name", member);
+			if (!StringTools.startsWith(name, "_hx_")) {
+				if (result.indexOf(name) == -1)
+					result.push(name);
 			}
 		}
-		return ret;
+		return result;
+		#end
 	}
 
 	public static function getEnumConstructs(e:Enum<Dynamic>):Array<String> {
-		var t = cs.Lib.as(e, cs.system.Type);
-		var f = t.GetField("__hx_constructs", new cs.Flags(BindingFlags.Static) | BindingFlags.NonPublic);
-		if (f != null) {
-			var values:cs.system.Array = f.GetValue(null);
-			var copy = new cs.NativeArray(values.Length);
-			cs.system.Array.Copy(values, copy, values.Length);
-			return cs.Lib.array(copy);
-		} else
-			return cs.Lib.array(cs.system.Enum.GetNames(t));
+		if (e == null)
+			return [];
+		if (isNativeEnum(e))
+			return nativeEnumConstructs(e);
+
+		// Try registry first (AOT-safe, correct declaration order)
+		var names:cs.NativeArray<String> = cs.Syntax.code("global::haxe.lang.HaxeReflection.getEnumConstructs((global::System.Type){0})", e);
+		if (names != null) {
+			var result = new Array<String>();
+			for (i in 0...names.length)
+				result.push(names[i]);
+			return result;
+		}
+
+		// Fallback: reflection (may not preserve declaration order in AOT)
+		var result:Array<String> = [];
+		var nestedTypes:Dynamic = cs.Syntax.code("((global::System.Type){0}).GetNestedTypes()", e);
+		var nestedCount:Int = cs.Syntax.code("((global::System.Type[]){0}).Length", nestedTypes);
+		for (i in 0...nestedCount) {
+			var nested:Dynamic = cs.Syntax.code("((global::System.Type[]){0})[{1}]", nestedTypes, i);
+			var name:String = cs.Syntax.code("((global::System.Type){0}).Name", nested);
+			// Strip _Impl_ suffix for singleton enum constructors
+			if (StringTools.endsWith(name, "_Impl_")) {
+				name = name.substr(0, name.length - 6);
+			}
+			result.push(name);
+		}
+		return result;
 	}
 
 	public static function typeof(v:Dynamic):ValueType {
 		if (v == null)
-			return ValueType.TNull;
-
-		var t = cs.Lib.as(v, cs.system.Type);
-		if (!Object.ReferenceEquals(t, null)) {
-			// class type
-			return ValueType.TObject;
+			return TNull;
+		// Check for boolean first
+		if (Std.isOfType(v, Bool))
+			return TBool;
+		// Check for int
+		if (Std.isOfType(v, Int))
+			return TInt;
+		// Int64 (before Float, since Float's isOfType returns true for long). Haxe 4.3 has
+		// no TInt64: like the previous C# target, it is a class value of System.Int64
+		if (cs.Syntax.code("{0} is long", v))
+			return TClass(cs.Syntax.code("typeof(long)"));
+		// Check for float
+		if (Std.isOfType(v, Float))
+			return TFloat;
+		// Check for functions
+		if (Std.isOfType(v, HaxeFunction))
+			return TFunction;
+		if (cs.Syntax.code("{0} is global::System.Delegate", v))
+			return TFunction;
+		// Check for dynamic objects (anonymous)
+		if (Std.isOfType(v, HaxeDynamicObject))
+			return TObject;
+		// Check for enum values
+		if (isEnumValue(v)) {
+			var e = getEnum(cast v);
+			return TEnum(e);
 		}
-
-		t = v.GetType();
-		if (t.IsEnum)
-			return ValueType.TEnum(cast t);
-		if (Std.isOfType(v, HxEnum))
-			return ValueType.TEnum(cast t.BaseType); // enum constructors are subclasses of an enum type
-		if (t.IsValueType) {
-			var vc = Std.downcast(v, cs.system.IConvertible);
-			if (vc != null) {
-				switch (vc.GetTypeCode()) {
-					case cs.system.TypeCode.Boolean:
-						return ValueType.TBool;
-					case cs.system.TypeCode.Double:
-						var d:Float = vc.ToDouble(null);
-						if (d >= cs.system.Int32.MinValue && d <= cs.system.Int32.MaxValue && d == vc.ToInt32(null))
-							return ValueType.TInt;
-						else
-							return ValueType.TFloat;
-					case cs.system.TypeCode.Int32:
-						return ValueType.TInt;
-					default:
-						return ValueType.TClass(cast t);
-				}
-			} else {
-				return ValueType.TClass(cast t);
-			}
-		}
-
-		if (Std.isOfType(v, IHxObject)) {
-			if (Std.isOfType(v, DynamicObject))
-				return ValueType.TObject;
-			return ValueType.TClass(cast t);
-		} else if (Std.isOfType(v, Function)) {
-			return ValueType.TFunction;
-		} else {
-			return ValueType.TClass(cast t);
-		}
+		// Must be a class instance
+		var c = getClass(v);
+		if (c != null)
+			return TClass(c);
+		// Check if v is a System.Type (class or enum type object)
+		if (cs.Syntax.code("{0} is global::System.Type", v))
+			return TObject;
+		return TUnknown;
 	}
 
-	@:ifFeature("has_enum")
-	public static function enumEq<T>(a:T, b:T):Bool {
+	public static function enumEq<T:EnumValue>(a:T, b:T):Bool {
 		if (a == null)
 			return b == null;
-		else if (b == null)
+		if (b == null)
 			return false;
-		else
-			return untyped a.Equals(b);
+		// Check if same index
+		var aIndex:Int = enumIndex(a);
+		var bIndex:Int = enumIndex(b);
+		if (aIndex != bIndex)
+			return false;
+		// Check parameters
+		var aParams = enumParameters(a);
+		var bParams = enumParameters(b);
+		if (aParams.length != bParams.length)
+			return false;
+		for (i in 0...aParams.length) {
+			if (!enumValueEq(aParams[i], bParams[i]))
+				return false;
+		}
+		return true;
+	}
+
+	private static function enumValueEq(a:Dynamic, b:Dynamic):Bool {
+		if (a == b)
+			return true;
+		if (a == null || b == null)
+			return false;
+		if (isEnumValue(a) && isEnumValue(b))
+			return enumEq(cast a, cast b);
+		// Use Equals for value comparison (== on boxed primitives does reference comparison)
+		return cs.Syntax.code("global::System.Object.Equals({0}, {1})", a, b);
 	}
 
 	public static function enumConstructor(e:EnumValue):String {
-		return Std.isOfType(e, cs.system.Enum) ? cast(e, cs.system.Enum).ToString() : cast(e, HxEnum).getTag();
+		if (e == null)
+			return null;
+		if (isNativeEnumValue(e))
+			return cs.Syntax.code("global::System.Enum.GetName(((object){0}).GetType(), {0})", e);
+		// Get the class name which is the constructor name
+		var name:String = cs.Syntax.code("((object){0}).GetType().Name", e);
+		// Strip _Impl_ suffix for singleton enum constructors
+		if (StringTools.endsWith(name, "_Impl_")) {
+			return name.substr(0, name.length - 6);
+		}
+		return name;
 	}
 
 	public static function enumParameters(e:EnumValue):Array<Dynamic> {
-		return Std.isOfType(e, cs.system.Enum) ? [] : cast(e, HxEnum).getParams();
+		if (e == null)
+			return [];
+		// Use HaxeEnum base class for AOT-safe parameter access
+		if (cs.Syntax.code("{0} is global::haxe.lang.HaxeEnum", e)) {
+			var params:cs.NativeArray<Dynamic> = cs.Syntax.code("((global::haxe.lang.HaxeEnum){0})._hx_getParameters()", e);
+			var result:Array<Dynamic> = [];
+			for (i in 0...params.length) {
+				result.push(params[i]);
+			}
+			return result;
+		}
+		// Fallback: non-Haxe enums
+		return [];
 	}
 
-	@:ifFeature("has_enum")
-	@:pure
 	public static function enumIndex(e:EnumValue):Int {
-		if (Std.isOfType(e, cs.system.Enum)) {
-			var values = cs.system.Enum.GetValues(Lib.getNativeType(e));
-			return cs.system.Array.IndexOf(values, e);
-		} else {
-			return @:privateAccess cast(e, HxEnum)._hx_index;
+		if (e == null)
+			return -1;
+		// Use HaxeEnum base class for AOT-safe enum index access
+		if (cs.Syntax.code("{0} is global::haxe.lang.HaxeEnum", e)) {
+			return cs.Syntax.code("((global::haxe.lang.HaxeEnum){0})._hx_getIndex()", e);
 		}
+		if (isNativeEnumValue(e))
+			return nativeEnumConstructs(cs.Syntax.code("((object){0}).GetType()", e)).indexOf(enumConstructor(e));
+		// Fallback: reflection for non-Haxe enums
+		var nativeType:Dynamic = cs.Syntax.code("((object){0}).GetType()", e);
+		var indexField:Dynamic = cs.Syntax.code(
+			"((global::System.Type){0}).GetField(\"_hx_index\", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public)",
+			nativeType);
+		if (indexField != null) {
+			return cs.Syntax.code("(int)((global::System.Reflection.FieldInfo){0}).GetValue({1})", indexField, e);
+		}
+		return 0;
 	}
 
 	public static function allEnums<T>(e:Enum<T>):Array<T> {
+		if (e == null)
+			return [];
 		var ctors = getEnumConstructs(e);
-		var ret = [];
+		var ret:Array<T> = [];
 		for (ctor in ctors) {
-			var v = Reflect.field(e, ctor);
+			var v:Dynamic = Reflect.field(e, ctor);
+			// Parametric constructors return functions, not enum instances
 			if (Std.isOfType(v, e))
 				ret.push(v);
 		}
-
 		return ret;
+	}
+
+	private static function isEnumValue(v:Dynamic):Bool {
+		if (v == null)
+			return false;
+		// AOT-safe: check if object is an instance of HaxeEnum base class
+		return cs.Syntax.code("{0} is global::haxe.lang.HaxeEnum", v) || isNativeEnumValue(v);
+	}
+
+	/*
+		.NET enums (from --net-lib): their constructors are the public static fields of
+		the enum type, sorted by value (stable for equal values), like the constructors
+		of the extern enum built by the compiler, so the indexes match the ones it inlines.
+	*/
+	private static inline function isNativeEnumValue(v:Dynamic):Bool {
+		return (cs.Syntax.code("{0} is global::System.Enum", v) : Bool);
+	}
+
+	private static inline function isNativeEnum(e:Dynamic):Bool {
+		return (cs.Syntax.code("{0} is global::System.Type t && t.IsEnum", e) : Bool);
+	}
+
+	private static function nativeEnumConstructs(e:Dynamic):Array<String> {
+		var fields:cs.NativeArray<Dynamic> = cs.Syntax.code("((global::System.Type){0}).GetFields(global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Static)", e);
+		var entries:Array<{name:String, value:Float}> = [];
+		for (i in 0...fields.length) {
+			entries.push({
+				name: (cs.Syntax.code("((global::System.Reflection.FieldInfo){0}).Name", fields[i]) : String),
+				value: (cs.Syntax.code("global::System.Convert.ToDouble(((global::System.Reflection.FieldInfo){0}).GetRawConstantValue())", fields[i]) : Float)
+			});
+		}
+		// stable sort: equal values keep the declaration order
+		haxe.ds.ArraySort.sort(entries, (a, b) -> a.value < b.value ? -1 : (a.value > b.value ? 1 : 0));
+		return [for (entry in entries) entry.name];
 	}
 }

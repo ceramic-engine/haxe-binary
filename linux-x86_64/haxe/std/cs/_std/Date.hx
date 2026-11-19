@@ -20,143 +20,136 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-import cs.system.DateTime;
-import cs.system.DateTimeKind;
-import cs.system.TimeSpan;
-import haxe.Int64;
+package;
 
-#if core_api_serialize
-@:meta(System.Serializable)
-#end
+/**
+	C# implementation of the Date class using System.DateTime.
+**/
 @:coreApi class Date {
-	@:readOnly private static var epochTicks:Int64 = new DateTime(1970, 1, 1).Ticks;
+	private var dateLocal:cs.system.DateTime;
+	private var dateUTC:cs.system.DateTime;
 
-	private var date:DateTime;
-	private var dateUTC:DateTime;
+	// Unix epoch in ticks (100-nanosecond intervals since 0001-01-01)
+	private static var epochTicks:haxe.Int64 = new cs.system.DateTime(1970, 1, 1, 0, 0, 0, cs.system.DateTimeKind.Utc).Ticks;
 
-	@:overload public function new(year:Int, month:Int, day:Int, hour:Int, min:Int, sec:Int):Void {
-		if (day <= 0)
-			day = 1;
-		if (year <= 0)
-			year = 1;
-		date = new DateTime(year, month + 1, day, hour, min, sec, DateTimeKind.Local);
-		dateUTC = date.ToUniversalTime();
+	public function new(year:Int, month:Int, day:Int, hour:Int, min:Int, sec:Int):Void {
+		dateLocal = new cs.system.DateTime(year, month + 1, day, hour, min, sec, cs.system.DateTimeKind.Local);
+		dateUTC = dateLocal.ToUniversalTime();
 	}
 
-	@:overload private function new(native:DateTime) {
-		if (native.Kind == DateTimeKind.Utc) {
-			dateUTC = native;
-			date = dateUTC.ToLocalTime();
-		} else {
-			date = native;
-			dateUTC = date.ToUniversalTime();
-		}
+	public function getTime():Float {
+		// Use Ticks (Int64) for precise millisecond calculation
+		// TicksPerMillisecond = 10,000 (100-nanosecond intervals per ms)
+		var ticksSinceEpoch:haxe.Int64 = dateUTC.Ticks - epochTicks;
+		var milliseconds:haxe.Int64 = ticksSinceEpoch / cs.system.TimeSpan.TicksPerMillisecond;
+		return cast(milliseconds, Float);
 	}
 
-	public inline function getTime():Float {
-		#if (net_ver < 35)
-		return cast(cs.system.TimeZone.CurrentTimeZone.ToUniversalTime(date).Ticks - epochTicks, Float) / cast(TimeSpan.TicksPerMillisecond, Float);
-		#else
-		return cast(cs.system.TimeZoneInfo.ConvertTimeToUtc(date).Ticks - epochTicks, Float) / cast(TimeSpan.TicksPerMillisecond, Float);
-		#end
+	public function getHours():Int {
+		return dateLocal.Hour;
 	}
 
-	public inline function getHours():Int {
-		return date.Hour;
+	public function getMinutes():Int {
+		return dateLocal.Minute;
 	}
 
-	public inline function getMinutes():Int {
-		return date.Minute;
+	public function getSeconds():Int {
+		return dateLocal.Second;
 	}
 
-	public inline function getSeconds():Int {
-		return date.Second;
+	public function getFullYear():Int {
+		return dateLocal.Year;
 	}
 
-	public inline function getFullYear():Int {
-		return date.Year;
+	public function getMonth():Int {
+		return dateLocal.Month - 1; // Haxe months are 0-based
 	}
 
-	public inline function getMonth():Int {
-		return date.Month - 1;
+	public function getDate():Int {
+		return dateLocal.Day;
 	}
 
-	public inline function getDate():Int {
-		return date.Day;
+	public function getDay():Int {
+		// DayOfWeek: Sunday = 0, Monday = 1, etc.
+		return cast(dateLocal.DayOfWeek, Int);
 	}
 
-	public inline function getDay():Int {
-		return cast(date.DayOfWeek, Int);
-	}
-
-	public inline function getUTCHours():Int {
+	public function getUTCHours():Int {
 		return dateUTC.Hour;
 	}
 
-	public inline function getUTCMinutes():Int {
+	public function getUTCMinutes():Int {
 		return dateUTC.Minute;
 	}
 
-	public inline function getUTCSeconds():Int {
+	public function getUTCSeconds():Int {
 		return dateUTC.Second;
 	}
 
-	public inline function getUTCFullYear():Int {
+	public function getUTCFullYear():Int {
 		return dateUTC.Year;
 	}
 
-	public inline function getUTCMonth():Int {
-		return dateUTC.Month - 1;
+	public function getUTCMonth():Int {
+		return dateUTC.Month - 1; // Haxe months are 0-based
 	}
 
-	public inline function getUTCDate():Int {
+	public function getUTCDate():Int {
 		return dateUTC.Day;
 	}
 
-	public inline function getUTCDay():Int {
+	public function getUTCDay():Int {
 		return cast(dateUTC.DayOfWeek, Int);
 	}
 
-	public inline function getTimezoneOffset():Int {
-		return Std.int((cast(dateUTC.Ticks - date.Ticks, Float) / cast(TimeSpan.TicksPerMillisecond, Float)) / 60000.);
+	public function getTimezoneOffset():Int {
+		var utcOffset = cs.system.TimeZoneInfo.Local.GetUtcOffset(dateLocal);
+		return -Std.int(utcOffset.TotalMinutes);
 	}
 
 	public function toString():String {
-		return date.ToString("yyyy-MM-dd HH\\:mm\\:ss");
+		var m = getMonth() + 1;
+		var d = getDate();
+		var h = getHours();
+		var mi = getMinutes();
+		var s = getSeconds();
+		return getFullYear() + "-" + (if (m < 10) "0" + m else "" + m) + "-" + (if (d < 10) "0" + d else "" + d) + " "
+			+ (if (h < 10) "0" + h else "" + h) + ":" + (if (mi < 10) "0" + mi else "" + mi) + ":" + (if (s < 10) "0" + s else "" + s);
 	}
 
-	static public inline function now():Date {
-		return new Date(DateTime.Now);
+	static public function now():Date {
+		var d = new Date(1970, 0, 1, 0, 0, 0);
+		d.dateLocal = cs.system.DateTime.Now;
+		d.dateUTC = d.dateLocal.ToUniversalTime();
+		return d;
 	}
 
-	static public inline function fromTime(t:Float):Date {
-		#if (net_ver < 35)
-		return new Date(cs.system.TimeZone.CurrentTimeZone.ToLocalTime(new DateTime(cast(t * cast(TimeSpan.TicksPerMillisecond, Float), Int64) + epochTicks)));
-		#else
-		return new Date(cs.system.TimeZoneInfo.ConvertTimeFromUtc(new DateTime(cast(t * cast(TimeSpan.TicksPerMillisecond, Float), Int64) + epochTicks),
-			cs.system.TimeZoneInfo.Local));
-		#end
+	static public function fromTime(t:Float):Date {
+		var d = new Date(1970, 0, 1, 0, 0, 0);
+		// Use native C# cast for precision (haxe.Int64.fromFloat has precision issues)
+		var milliseconds:haxe.Int64 = cs.Syntax.code("(long){0}", t);
+		var ticksFromEpoch:haxe.Int64 = milliseconds * cs.system.TimeSpan.TicksPerMillisecond;
+		var epoch = new cs.system.DateTime(1970, 1, 1, 0, 0, 0, cs.system.DateTimeKind.Utc);
+		d.dateUTC = epoch.AddTicks(ticksFromEpoch);
+		d.dateLocal = d.dateUTC.ToLocalTime();
+		return d;
 	}
 
 	static public function fromString(s:String):Date {
 		switch (s.length) {
 			case 8: // hh:mm:ss
 				var k = s.split(":");
-				return new Date(new DateTime(1970, 1, 1, Std.parseInt(k[0]), Std.parseInt(k[1]), Std.parseInt(k[2]), DateTimeKind.Utc));
+				return Date.fromTime(Std.parseInt(k[0]) * 3600000. + Std.parseInt(k[1]) * 60000. + Std.parseInt(k[2]) * 1000.);
 			case 10: // YYYY-MM-DD
 				var k = s.split("-");
-				return new Date(new DateTime(Std.parseInt(k[0]), Std.parseInt(k[1]), Std.parseInt(k[2]), 0, 0, 0, DateTimeKind.Local));
+				return new Date(Std.parseInt(k[0]), Std.parseInt(k[1]) - 1, Std.parseInt(k[2]), 0, 0, 0);
 			case 19: // YYYY-MM-DD hh:mm:ss
 				var k = s.split(" ");
 				var y = k[0].split("-");
 				var t = k[1].split(":");
-				return new Date(new DateTime(Std.parseInt(y[0]), Std.parseInt(y[1]), Std.parseInt(y[2]), Std.parseInt(t[0]), Std.parseInt(t[1]), Std.parseInt(t[2]), DateTimeKind.Local));
+				return new Date(Std.parseInt(y[0]), Std.parseInt(y[1]) - 1, Std.parseInt(y[2]), Std.parseInt(t[0]), Std.parseInt(t[1]), Std.parseInt(t[2]));
 			default:
 				throw "Invalid date format : " + s;
 		}
-	}
-
-	private static inline function fromNative(d:cs.system.DateTime):Date {
-		return new Date(d);
 	}
 }

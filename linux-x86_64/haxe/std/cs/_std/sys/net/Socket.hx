@@ -22,47 +22,31 @@
 
 package sys.net;
 
-import cs.NativeArray;
-import cs.system.collections.ArrayList;
-import cs.system.net.IPEndPoint;
-import cs.system.net.sockets.AddressFamily;
 import cs.system.net.sockets.NetworkStream;
-import cs.system.net.sockets.ProtocolType;
-import cs.system.net.sockets.SocketFlags;
-import cs.system.net.sockets.SocketShutdown;
-import cs.system.net.sockets.SocketType;
-import cs.system.threading.Thread;
-import cs.system.net.sockets.Socket in NativeSocket;
-import cs.types.UInt8;
-import haxe.io.Bytes;
-import haxe.io.Error;
-import haxe.io.Input;
-import haxe.io.Output;
+import cs.system.net.sockets.Socket as NativeSocket;
 
 @:coreApi
 class Socket {
-	private var sock:NativeSocket = null;
-
 	public var input(default, null):haxe.io.Input;
-
 	public var output(default, null):haxe.io.Output;
 
 	public var custom:Dynamic;
 
-	/**
-		Creates a new unconnected socket.
-	**/
+	@:allow(cs.net.SslSocket)
+	private var _socket:NativeSocket;
+
 	public function new():Void {
 		init();
 	}
 
 	private function init():Void {
-		sock = new NativeSocket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-		sock.Blocking = true;
+		// Create TCP socket: AddressFamily.InterNetwork = 2, SocketType.Stream = 1, ProtocolType.Tcp = 6
+		_socket = cs.Syntax.code("new global::System.Net.Sockets.Socket((global::System.Net.Sockets.AddressFamily)2, (global::System.Net.Sockets.SocketType)1, (global::System.Net.Sockets.ProtocolType)6)");
+		_socket.Blocking = true;
 	}
 
 	public function close():Void {
-		sock.Close();
+		_socket.Close();
 		input = null;
 		output = null;
 	}
@@ -76,115 +60,157 @@ class Socket {
 	}
 
 	public function connect(host:Host, port:Int):Void {
-		sock.Connect(host.ipAddress, port);
-		if (sock.Connected) {
-			this.output = new cs.io.NativeOutput(new NetworkStream(sock));
-			this.input = new cs.io.NativeInput(new NetworkStream(sock));
+		var ipStr:String = host.toString();
+		_socket.Connect(ipStr, port);
+		var connected:Bool = cs.Syntax.code("{0}.Connected", _socket);
+		if (connected) {
+			var netStream = new NetworkStream(_socket);
+			this.input = new cs.io.NativeInput(netStream);
+			this.output = new cs.io.NativeOutput(netStream);
 		} else {
 			throw "Connection failed.";
 		}
 	}
 
 	public function listen(connections:Int):Void {
-		sock.Listen(connections);
+		_socket.Listen(connections);
 	}
 
 	public function shutdown(read:Bool, write:Bool):Void {
 		if (read && write) {
-			sock.Shutdown(SocketShutdown.Both);
+			cs.Syntax.code("{0}.Shutdown((global::System.Net.Sockets.SocketShutdown)2)", _socket); // Both
 			input = null;
 			output = null;
 		} else if (read) {
-			sock.Shutdown(SocketShutdown.Receive);
+			cs.Syntax.code("{0}.Shutdown((global::System.Net.Sockets.SocketShutdown)0)", _socket); // Receive
 			input = null;
 		} else if (write) {
-			sock.Shutdown(SocketShutdown.Send);
+			cs.Syntax.code("{0}.Shutdown((global::System.Net.Sockets.SocketShutdown)1)", _socket); // Send
 			output = null;
 		}
 	}
 
 	public function bind(host:Host, port:Int):Void {
-		sock = new NativeSocket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-		sock.Bind(new IPEndPoint(host.ipAddress, port));
+		// Create a new socket for binding (like Haxe4 does)
+		_socket = cs.Syntax.code("new global::System.Net.Sockets.Socket((global::System.Net.Sockets.AddressFamily)2, (global::System.Net.Sockets.SocketType)1, (global::System.Net.Sockets.ProtocolType)6)");
+		var ipStr:String = host.toString();
+		cs.Syntax.code("{0}.Bind(new global::System.Net.IPEndPoint(global::System.Net.IPAddress.Parse({1}), {2}))", _socket, ipStr, port);
 	}
 
 	public function accept():Socket {
-		var r = new Socket();
-		r.sock = sock.Accept();
-		r.output = new cs.io.NativeOutput(new NetworkStream(r.sock));
-		r.input = new cs.io.NativeInput(new NetworkStream(r.sock));
-		return r;
+		var clientSocket:NativeSocket = _socket.Accept();
+		var s = new Socket();
+		s._socket = clientSocket;
+		var netStream = new NetworkStream(s._socket);
+		s.input = new cs.io.NativeInput(netStream);
+		s.output = new cs.io.NativeOutput(netStream);
+		return s;
 	}
 
 	public function peer():{host:Host, port:Int} {
-		var remoteIP = cast(sock.RemoteEndPoint, IPEndPoint);
-		return {host: new Host(remoteIP.Address.ToString()), port: remoteIP.Port};
+		var remoteEp:Dynamic = _socket.RemoteEndPoint;
+		if (remoteEp == null) {
+			return null;
+		}
+		var ipStr:String = cs.Syntax.code("((global::System.Net.IPEndPoint){0}).Address.ToString()", remoteEp);
+		var port:Int = cs.Syntax.code("((global::System.Net.IPEndPoint){0}).Port", remoteEp);
+		var host = new Host(ipStr);
+		return {host: host, port: port};
 	}
 
 	public function host():{host:Host, port:Int} {
-		var localIP = cast(sock.LocalEndPoint, IPEndPoint);
-		return {host: new Host(localIP.Address.ToString()), port: localIP.Port};
+		var localEp:Dynamic = _socket.LocalEndPoint;
+		if (localEp == null) {
+			return null;
+		}
+		var ipStr:String = cs.Syntax.code("((global::System.Net.IPEndPoint){0}).Address.ToString()", localEp);
+		var port:Int = cs.Syntax.code("((global::System.Net.IPEndPoint){0}).Port", localEp);
+		var host = new Host(ipStr);
+		return {host: host, port: port};
 	}
 
 	public function setTimeout(timeout:Float):Void {
-		sock.ReceiveTimeout = sock.SendTimeout = Math.round(timeout * 1000);
+		var timeoutMs:Int = Std.int(timeout * 1000);
+		_socket.ReceiveTimeout = timeoutMs;
+		_socket.SendTimeout = timeoutMs;
 	}
 
 	public function waitForRead():Void {
-		var end = Date.now().getTime() + ((sock.ReceiveTimeout <= 0) ? Math.POSITIVE_INFINITY : sock.ReceiveTimeout);
-		while (sock.Available == 0 && Date.now().getTime() < end) {
-			Thread.Sleep(5);
+		var timeout:Int = cs.Syntax.code("{0}.ReceiveTimeout", _socket);
+		var end = Date.now().getTime() + ((timeout <= 0) ? Math.POSITIVE_INFINITY : timeout);
+		var available:Int = cs.Syntax.code("{0}.Available", _socket);
+		while (available == 0 && Date.now().getTime() < end) {
+			cs.Syntax.code("global::System.Threading.Thread.Sleep(5)");
+			available = cs.Syntax.code("{0}.Available", _socket);
 		}
 	}
 
 	public function setBlocking(b:Bool):Void {
-		sock.Blocking = b;
+		_socket.Blocking = b;
 	}
 
 	public function setFastSend(b:Bool):Void {
-		sock.NoDelay = b;
+		_socket.NoDelay = b;
 	}
 
-	static public function select(read:Array<Socket>, write:Array<Socket>, others:Array<Socket>,
+	public static function select(read:Array<Socket>, write:Array<Socket>, others:Array<Socket>,
 			?timeout:Float):{read:Array<Socket>, write:Array<Socket>, others:Array<Socket>} {
 		var map:Map<Int, Socket> = new Map();
-		inline function addSockets(sockets:Array<Socket>) {
-			if (sockets != null)
-				for (s in sockets)
-					map[s.sock.Handle.ToInt32()] = s;
-		}
-		inline function getRaw(sockets:Array<Socket>):ArrayList {
-			var a = new ArrayList(sockets == null ? 0 : sockets.length);
-			if (sockets != null)
-				for (s in sockets) {
-					a.Add(s.sock);
-				}
-			return a;
-		}
-		inline function getOriginal(result:ArrayList) {
+
+		// Build handle-to-socket mapping
+		if (read != null)
+			for (s in read) {
+				var handle:Int = cs.Syntax.code("{0}.Handle.ToInt32()", s._socket);
+				map[handle] = s;
+			}
+		if (write != null)
+			for (s in write) {
+				var handle:Int = cs.Syntax.code("{0}.Handle.ToInt32()", s._socket);
+				map[handle] = s;
+			}
+		if (others != null)
+			for (s in others) {
+				var handle:Int = cs.Syntax.code("{0}.Handle.ToInt32()", s._socket);
+				map[handle] = s;
+			}
+
+		// Create ArrayLists with native sockets
+		var rawRead:Dynamic = cs.Syntax.code("new global::System.Collections.ArrayList()");
+		var rawWrite:Dynamic = cs.Syntax.code("new global::System.Collections.ArrayList()");
+		var rawOthers:Dynamic = cs.Syntax.code("new global::System.Collections.ArrayList()");
+
+		if (read != null)
+			for (s in read)
+				cs.Syntax.code("((global::System.Collections.ArrayList){0}).Add({1})", rawRead, s._socket);
+		if (write != null)
+			for (s in write)
+				cs.Syntax.code("((global::System.Collections.ArrayList){0}).Add({1})", rawWrite, s._socket);
+		if (others != null)
+			for (s in others)
+				cs.Syntax.code("((global::System.Collections.ArrayList){0}).Add({1})", rawOthers, s._socket);
+
+		var microsec = timeout == null ? -1 : Std.int(timeout * 1000000);
+
+		// Call native Socket.Select
+		cs.Syntax.code("global::System.Net.Sockets.Socket.Select((global::System.Collections.IList){0}, (global::System.Collections.IList){1}, (global::System.Collections.IList){2}, {3})", rawRead, rawWrite, rawOthers, microsec);
+
+		// Convert results back to Socket arrays
+		inline function getOriginal(resultList:Dynamic):Array<Socket> {
 			var a:Array<Socket> = [];
-			for (i in 0...result.Count) {
-				var s:NativeSocket = result[i];
-				a.push(map[s.Handle.ToInt32()]);
+			var count:Int = cs.Syntax.code("((global::System.Collections.ArrayList){0}).Count", resultList);
+			for (i in 0...count) {
+				// ArrayList returns object, must cast to Socket before accessing Handle
+				var handle:Int = cs.Syntax.code("((global::System.Net.Sockets.Socket)((global::System.Collections.ArrayList){0})[{1}]).Handle.ToInt32()", resultList, i);
+				if (map.exists(handle))
+					a.push(map[handle]);
 			}
 			return a;
 		}
 
-		addSockets(read);
-		addSockets(write);
-		addSockets(others);
-
-		// unwrap Sockets into native sockets
-		var rawRead:ArrayList = getRaw(read),
-			rawWrite:ArrayList = getRaw(write),
-			rawOthers:ArrayList = getRaw(others);
-		var microsec = timeout == null ? -1 : Std.int(timeout * 1000000);
-		NativeSocket.Select(rawRead, rawWrite, rawOthers, microsec);
-		// convert native sockets back to Socket objects
 		return {
 			read: getOriginal(rawRead),
 			write: getOriginal(rawWrite),
 			others: getOriginal(rawOthers),
-		}
+		};
 	}
 }

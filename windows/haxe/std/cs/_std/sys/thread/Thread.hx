@@ -19,51 +19,44 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
-
 package sys.thread;
 
 import cs.system.threading.Thread as NativeThread;
 import cs.system.threading.Mutex as NativeMutex;
 import cs.system.WeakReference;
-import cs.Lib;
 
 private typedef ThreadImpl = HaxeThread;
 
 abstract Thread(ThreadImpl) from ThreadImpl {
-	public var events(get,never):EventLoop;
+	public var events(get, never):EventLoop;
 
 	inline function new(thread:HaxeThread) {
 		this = thread;
 	}
 
 	public static function create(job:Void->Void):Thread {
-		var hx:Null<HaxeThread> = null;
-		var native = new NativeThread(job);
-		native.IsBackground = true;
-		hx = HaxeThread.allocate(native, false);
+		var native = HaxeThread.newNativeThread(job);
+		var hx = HaxeThread.allocate(native, false);
 		native.Start();
-
 		return new Thread(hx);
 	}
 
-	public static inline function runWithEventLoop(job:()->Void):Void {
+	public static inline function runWithEventLoop(job:() -> Void):Void {
 		HaxeThread.runWithEventLoop(job);
 	}
 
-	public static inline function createWithEventLoop(job:()->Void):Thread {
+	public static function createWithEventLoop(job:() -> Void):Thread {
 		var hx:Null<HaxeThread> = null;
-		var native = new NativeThread(() -> {
+		var native = HaxeThread.newNativeThread(() -> {
 			job();
-			if(hx == null) {
+			if (hx == null) {
 				HaxeThread.get(NativeThread.CurrentThread).events.loop();
 			} else {
 				hx.events.loop();
 			}
 		});
-		native.IsBackground = true;
 		hx = HaxeThread.allocate(native, true);
 		native.Start();
-
 		return new Thread(hx);
 	}
 
@@ -84,7 +77,7 @@ abstract Thread(ThreadImpl) from ThreadImpl {
 	}
 
 	function get_events():EventLoop {
-		if(this.events == null)
+		if (this.events == null)
 			throw new NoEventLoopException();
 		return this.events;
 	}
@@ -112,15 +105,25 @@ private class HaxeThread {
 	}
 
 	public final native:NativeThread;
-	public var events(default,null):Null<EventLoop>;
+	public var events(default, null):Null<EventLoop>;
 
 	final messages = new Deque<Dynamic>();
 
+	/**
+		A background thread running `job`. A Haxe function is not a C# delegate,
+		so it is wrapped in a lambda that invokes it.
+	**/
+	public static function newNativeThread(job:() -> Void):NativeThread {
+		var start:cs.system.threading.ThreadStart = cs.Syntax.code("new global::System.Threading.ThreadStart(() => {0}.invoke())", job);
+		var native = new NativeThread(start);
+		native.IsBackground = true;
+		return native;
+	}
+
 	public static function get(native:NativeThread):HaxeThread {
-		if(native == mainNativeThread) {
+		if (native == mainNativeThread) {
 			return mainHaxeThread;
 		}
-		var native = NativeThread.CurrentThread;
 		var key = native.ManagedThreadId;
 		threadsMutex.WaitOne();
 		var ref = threads.get(key);
@@ -128,40 +131,36 @@ private class HaxeThread {
 		if (ref == null || !ref.IsAlive) {
 			return allocate(native, false);
 		}
-		return ref.Target;
+		return cast ref.Target;
 	}
 
 	public static function allocate(native:NativeThread, withEventLoop:Bool):HaxeThread {
 		threadsMutex.WaitOne();
 		allocateCount++;
-		inline function cleanup() {
-			if (allocateCount % 100 == 0) {
-				for (key => ref in threads) {
-					if (!ref.IsAlive) {
-						threads.remove(key);
-					}
+		if (allocateCount % 100 == 0) {
+			for (key => ref in threads) {
+				if (!ref.IsAlive) {
+					threads.remove(key);
 				}
 			}
 		}
 		var hx = new HaxeThread(native);
-		if(withEventLoop)
+		if (withEventLoop)
 			hx.events = new EventLoop();
-		var ref = new WeakReference(hx);
-		cleanup();
-		threads.set(native.ManagedThreadId, ref);
+		threads.set(native.ManagedThreadId, new WeakReference(hx));
 		threadsMutex.ReleaseMutex();
 		return hx;
 	}
 
-	public static function runWithEventLoop(job:()->Void):Void {
+	public static function runWithEventLoop(job:() -> Void):Void {
 		var thread = get(NativeThread.CurrentThread);
-		if(thread.events == null) {
+		if (thread.events == null) {
 			thread.events = new EventLoop();
 			try {
 				job();
 				thread.events.loop();
 				thread.events = null;
-			} catch(e) {
+			} catch (e) {
 				thread.events = null;
 				throw e;
 			}

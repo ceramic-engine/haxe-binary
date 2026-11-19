@@ -22,53 +22,50 @@
 
 package cs.io;
 
-import haxe.Int64;
 import haxe.io.Bytes;
+import haxe.io.Eof;
 import haxe.io.Output;
+import cs.system.io.Stream;
 
 class NativeOutput extends Output {
-	var canSeek(get, never):Bool;
+	public var stream:Stream;
 
-	var stream:cs.system.io.Stream;
-
-	public function new(stream) {
+	public function new(stream:Stream) {
 		this.stream = stream;
-		if (!stream.CanWrite)
-			throw "Read-only stream";
 	}
 
 	override public function writeByte(c:Int):Void {
-		stream.WriteByte(cast c);
+		try {
+			cs.Syntax.code("{0}.WriteByte((byte){1})", stream, c);
+		} catch (e:Dynamic) {
+			throw haxe.io.Error.Custom(e);
+		}
+	}
+
+	override public function writeBytes(s:Bytes, pos:Int, len:Int):Int {
+		if (pos < 0 || len < 0 || pos + len > s.length)
+			throw haxe.io.Error.OutsideBounds;
+		try {
+			cs.Syntax.code("{0}.Write({1}, {2}, {3})", stream, s.getData(), pos, len);
+		} catch (e:Dynamic) {
+			throw haxe.io.Error.Custom(e);
+		}
+		return len;
 	}
 
 	override public function close():Void {
-		stream.Close();
+		try {
+			stream.Close();
+		} catch (e:Dynamic) {
+			throw haxe.io.Error.Custom(e);
+		}
 	}
 
 	override public function flush():Void {
-		stream.Flush();
-	}
-
-	override public function prepare(nbytes:Int):Void {
-		// TODO see if implementation is correct
-		stream.SetLength(haxe.Int64.add(stream.Length, cast(nbytes, Int64)));
-	}
-
-	private inline function get_canSeek():Bool {
-		return stream.CanSeek;
-	}
-
-	public function seek(p:Int, pos:sys.io.FileSeek):Void {
-		var pos = switch (pos) {
-			case SeekBegin: cs.system.io.SeekOrigin.Begin;
-			case SeekCur: cs.system.io.SeekOrigin.Current;
-			case SeekEnd: cs.system.io.SeekOrigin.End;
-		};
-
-		stream.Seek(cast(p, Int64), pos);
-	}
-
-	public function tell():Int {
-		return cast(stream.Position, Int);
+		try {
+			stream.Flush();
+		} catch (e:Dynamic) {
+			throw haxe.io.Error.Custom(e);
+		}
 	}
 }

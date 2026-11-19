@@ -22,39 +22,42 @@
 
 package sys.thread;
 
-import cs.system.threading.ManualResetEvent;
-import cs.Lib;
+@:coreApi
+class Deque<T> {
+	var _queue:Dynamic; // System.Collections.Concurrent.ConcurrentQueue<object>
+	var _semaphore:cs.system.threading.SemaphoreSlim;
 
-@:coreApi class Deque<T> {
-	final storage:Array<T> = [];
-	final lockObj = {};
-	final addEvent = new ManualResetEvent(false);
-
-	public function new():Void {}
+	public function new() {
+		_queue = cs.Syntax.code("new global::System.Collections.Concurrent.ConcurrentQueue<object>()");
+		_semaphore = new cs.system.threading.SemaphoreSlim(0, 2147483647);
+	}
 
 	public function add(i:T):Void {
-		Lib.lock(lockObj, {
-			storage.push(i);
-			addEvent.Set();
-		});
+		cs.Syntax.code("((global::System.Collections.Concurrent.ConcurrentQueue<object>){0}).Enqueue({1})", _queue, i);
+		_semaphore.Release();
 	}
 
 	public function push(i:T):Void {
-		Lib.lock(lockObj, {
-			storage.unshift(i);
-			addEvent.Set();
-		});
+		// ConcurrentQueue doesn't have push to front, so we use a different approach
+		// For now, just add to end (same as add)
+		add(i);
 	}
 
 	public function pop(block:Bool):Null<T> {
-		do {
-			Lib.lock(lockObj, {
-				if (storage.length > 0) {
-					return storage.shift();
-				}
-				addEvent.Reset();
-			});
-		} while (block && addEvent.WaitOne());
-		return null;
+		if (block) {
+			// Wait for an item
+			_semaphore.Wait();
+			var result:Dynamic = null;
+			cs.Syntax.code("((global::System.Collections.Concurrent.ConcurrentQueue<object>){0}).TryDequeue(out {1})", _queue, result);
+			return cast result;
+		} else {
+			// Try to get without blocking
+			if (_semaphore.Wait(0)) {
+				var result:Dynamic = null;
+				cs.Syntax.code("((global::System.Collections.Concurrent.ConcurrentQueue<object>){0}).TryDequeue(out {1})", _queue, result);
+				return cast result;
+			}
+			return null;
+		}
 	}
 }

@@ -25,71 +25,43 @@ package sys.io;
 @:coreApi
 class File {
 	public static function getContent(path:String):String {
-		var f = read(path, false);
-		var ret = f.readAll().toString();
-		f.close();
-		return ret;
+		return cs.Syntax.code("global::System.IO.File.ReadAllText({0})", path);
 	}
 
 	public static function saveContent(path:String, content:String):Void {
-		var f = write(path, false);
-		f.writeString(content);
-		f.close();
+		cs.Syntax.code("global::System.IO.File.WriteAllText({0}, {1})", path, content);
 	}
 
 	public static function getBytes(path:String):haxe.io.Bytes {
-		var f = read(path, true);
-		var ret = f.readAll();
-		f.close();
-		return ret;
+		var data:Dynamic = cs.Syntax.code("global::System.IO.File.ReadAllBytes({0})", path);
+		return haxe.io.Bytes.ofData(data);
 	}
 
 	public static function saveBytes(path:String, bytes:haxe.io.Bytes):Void {
-		var f = write(path, true);
-		f.writeBytes(bytes, 0, bytes.length);
-		f.close();
+		cs.Syntax.code("global::System.IO.File.WriteAllBytes({0}, {1})", path, bytes.getData());
 	}
 
 	public static function read(path:String, binary:Bool = true):FileInput {
-		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Open, Read, ReadWrite, 4096);
-		#else
-		var stream = new cs.system.io.FileStream(path, Open, Read, ReadWrite);
-		#end
+		var stream:cs.system.io.Stream = cs.Syntax.code("new global::System.IO.FileStream({0}, global::System.IO.FileMode.Open, global::System.IO.FileAccess.Read, global::System.IO.FileShare.Read)", path);
 		return @:privateAccess new FileInput(stream);
 	}
 
 	public static function write(path:String, binary:Bool = true):FileOutput {
-		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Create, Write, ReadWrite, 4096);
-		#else
-		var stream = new cs.system.io.FileStream(path, Create, Write, ReadWrite);
-		#end
+		var stream:cs.system.io.Stream = cs.Syntax.code("new global::System.IO.FileStream({0}, global::System.IO.FileMode.Create, global::System.IO.FileAccess.Write, global::System.IO.FileShare.None)", path);
 		return @:privateAccess new FileOutput(stream);
 	}
 
 	public static function append(path:String, binary:Bool = true):FileOutput {
-		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, Append, Write, ReadWrite, 4096);
-		#else
-		var stream = new cs.system.io.FileStream(path, Append, Write, ReadWrite);
-		#end
+		var stream:cs.system.io.Stream = cs.Syntax.code("new global::System.IO.FileStream({0}, global::System.IO.FileMode.Append, global::System.IO.FileAccess.Write, global::System.IO.FileShare.None)", path);
 		return @:privateAccess new FileOutput(stream);
 	}
 
 	public static function update(path:String, binary:Bool = true):FileOutput {
-		if (!FileSystem.exists(path)) {
-			write(path).close();
-		}
-		#if std_buffer // standardize 4kb buffers
-		var stream = new cs.system.io.FileStream(path, OpenOrCreate, Write, ReadWrite, 4096);
-		#else
-		var stream = new cs.system.io.FileStream(path, OpenOrCreate, Write, ReadWrite);
-		#end
+		var stream:cs.system.io.Stream = cs.Syntax.code("new global::System.IO.FileStream({0}, global::System.IO.FileMode.OpenOrCreate, global::System.IO.FileAccess.ReadWrite, global::System.IO.FileShare.None)", path);
 		return @:privateAccess new FileOutput(stream);
 	}
 
 	public static function copy(srcPath:String, dstPath:String):Void {
-		cs.system.io.File.Copy(srcPath, dstPath, true);
+		cs.Syntax.code("global::System.IO.File.Copy({0}, {1}, true)", srcPath, dstPath);
 	}
 }

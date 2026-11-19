@@ -1,65 +1,93 @@
-package haxe;
+/*
+ * Copyright (C)2005-2019 Haxe Foundation
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
 
-import cs.system.Exception as CsException;
-import cs.system.diagnostics.StackTrace;
+package haxe;
 
 @:coreApi
 class Exception extends NativeException {
-	public var message(get,never):String;
-	public var stack(get,never):CallStack;
-	public var previous(get,never):Null<Exception>;
-	public var native(get,never):Any;
+	public var message(get, never):String;
+	public var stack(get, never):CallStack;
+	public var previous(get, never):Null<Exception>;
+	public var native(get, never):Any;
 
 	@:noCompletion var __exceptionStack:Null<CallStack>;
-	@:noCompletion var __nativeStack:StackTrace;
+	@:noCompletion var __nativeStack:cs.system.diagnostics.StackTrace;
 	@:noCompletion var __ownStack:Bool;
-	@:noCompletion @:ifFeature("haxe.Exception.get_stack") var __skipStack:Int = 0;
-	@:noCompletion var __nativeException:CsException;
+	@:noCompletion var __skipStack:Int = 0;
+	@:noCompletion var __nativeException:NativeException;
 	@:noCompletion var __previousException:Null<Exception>;
 
-	static public function caught(value:Any):Exception {
-		if(Std.isOfType(value, Exception)) {
-			return value;
-		} else if(Std.isOfType(value, CsException)) {
-			return new Exception((value:CsException).Message, null, value);
-		} else {
-			return new ValueException(value, null, value);
+	static function caught(value:Any):Exception {
+		// Use direct C# is check for AOT compatibility
+		if (cs.Syntax.code("{0} is haxe.Exception", value)) {
+			return cs.Syntax.code("(haxe.Exception){0}", value);
 		}
+		// Check if it's a native System.Exception - use inline C# to get message
+		if (cs.Syntax.code("{0} is global::System.Exception", value)) {
+			return new Exception(cs.Syntax.code("((global::System.Exception){0}).Message", value), null, value);
+		}
+		return new ValueException(value, null, value);
 	}
 
-	static public function thrown(value:Any):Any {
-		if(Std.isOfType(value, Exception)) {
-			return (value:Exception).native;
-		} else if(Std.isOfType(value, CsException)) {
-			return value;
-		} else {
-			var e = new ValueException(value);
-			e.__shiftStack();
-			return e;
+	static function thrown(value:Any):Any {
+		// Use direct C# is check for AOT compatibility
+		if (cs.Syntax.code("{0} is haxe.Exception", value)) {
+			return cs.Syntax.code("((haxe.Exception){0}).__nativeException", value);
 		}
+		if (cs.Syntax.code("{0} is global::System.Exception", value)) {
+			return value;
+		}
+		// Note: Don't call __shiftStack() here - the leading constructor filtering
+		// in NativeStackTrace.toHaxe handles skipping the thrown() frame
+		return new ValueException(value);
 	}
 
 	public function new(message:String, ?previous:Exception, ?native:Any) {
-		super(message, previous);
-		this.__previousException = previous;
+		// Call base System.Exception constructor - uses special handling in generator
+		super(message);
+		__previousException = previous;
 
-		if(native != null && Std.isOfType(native, CsException)) {
-			__nativeException = native;
-			if(__nativeException.StackTrace == null) {
-				__nativeStack = new StackTrace(1, true);
-				__ownStack = true;
-			} else {
-				__nativeStack = new StackTrace(__nativeException, true);
+		// Capture stack trace and native exception like Haxe4 does
+		if (native != null && cs.Syntax.code("{0} is global::System.Exception", native)) {
+			__nativeException = cs.Syntax.code("(global::System.Exception){0}", native);
+			// Check if the native exception has a stack trace
+			var hasStack:Bool = cs.Syntax.code("((global::System.Exception){0}).StackTrace != null", native);
+			if (hasStack) {
+				__nativeStack = new cs.system.diagnostics.StackTrace((cast __nativeException : cs.system.Exception), true);
 				__ownStack = false;
+			} else {
+				// Exception has no stack trace, capture current call stack (skip 1 for constructor)
+				__nativeStack = cs.Syntax.code("new global::System.Diagnostics.StackTrace(1, true)");
+				__ownStack = true;
 			}
 		} else {
 			__nativeException = cast this;
-			__nativeStack = new StackTrace(1, true);
+			// Capture current call stack (skip 1 for constructor)
+			__nativeStack = cs.Syntax.code("new global::System.Diagnostics.StackTrace(1, true)");
 			__ownStack = true;
 		}
 	}
 
-	public function unwrap():Any {
+	function unwrap():Any {
 		return __nativeException;
 	}
 
@@ -68,17 +96,16 @@ class Exception extends NativeException {
 	}
 
 	public function details():String {
-		return inline CallStack.exceptionToString(this);
+		return CallStack.exceptionToString(this);
 	}
 
 	@:noCompletion
-	@:ifFeature("haxe.Exception.get_stack")
 	inline function __shiftStack():Void {
-		if(__ownStack) __skipStack++;
+		if (__ownStack) __skipStack++;
 	}
 
 	function get_message():String {
-		return this.Message;
+		return cs.Syntax.code("base.Message");
 	}
 
 	function get_previous():Null<Exception> {
@@ -90,29 +117,29 @@ class Exception extends NativeException {
 	}
 
 	function get_stack():CallStack {
-		return switch __exceptionStack {
-			case null:
-				__exceptionStack = NativeStackTrace.toHaxe(__nativeStack, __skipStack);
-			case s: s;
+		if (__exceptionStack == null) {
+			try {
+				if (__nativeStack != null) {
+					__exceptionStack = NativeStackTrace.toHaxe(__nativeStack, __skipStack);
+				}
+			} catch (e:Dynamic) {
+				// Fallback to empty stack on any error
+			}
+			if (__exceptionStack == null) {
+				__exceptionStack = [];
+			}
 		}
+		return __exceptionStack;
 	}
 }
 
 @:dox(hide)
-@:nativeGen
 @:noCompletion
 @:native('System.Exception')
 private extern class NativeException {
-	@:noCompletion private function new(message:String, innerException:NativeException):Void;
-	@:noCompletion @:skipReflection private final Data:cs.system.collections.IDictionary;
-	@:noCompletion @:skipReflection private var HelpLink:String;
-	@:noCompletion @:skipReflection private final InnerException:cs.system.Exception;
-	@:noCompletion @:skipReflection private final Message:String;
-	@:noCompletion @:skipReflection private var Source:String;
-	@:noCompletion @:skipReflection private final StackTrace:String;
-	@:noCompletion @:skipReflection private final TargetSite:cs.system.reflection.MethodBase;
-	@:overload @:noCompletion @:skipReflection private function GetBaseException():cs.system.Exception;
-	@:overload @:noCompletion @:skipReflection private function GetObjectData(info:cs.system.runtime.serialization.SerializationInfo, context:cs.system.runtime.serialization.StreamingContext):Void;
-	@:overload @:noCompletion @:skipReflection private function GetType():cs.system.Type;
-	@:overload @:noCompletion @:skipReflection private function ToString():cs.system.String;
+	@:noCompletion @:overload private function new(message:String):Void;
+	@:noCompletion @:overload private function new(message:String, innerException:NativeException):Void;
+	@:noCompletion @:unreflective private var Message(default, null):String;
+	@:noCompletion @:unreflective private var InnerException(default, null):NativeException;
+	@:noCompletion @:unreflective private var StackTrace(default, null):String;
 }

@@ -22,24 +22,22 @@
 
 package sys.thread;
 
-import cs.system.threading.Thread as NativeThread;
-import cs.system.LocalDataStoreSlot;
-
+@:coreApi
 class Tls<T> {
+	var _tls:cs.system.threading.ThreadLocal<Dynamic>;
+
 	public var value(get, set):T;
 
-	final slot:LocalDataStoreSlot;
-
-	public function new():Void {
-		slot = NativeThread.GetNamedDataSlot('__hx__Tls');
+	public function new() {
+		_tls = new cs.system.threading.ThreadLocal<Dynamic>();
 	}
 
 	function get_value():T {
-		return NativeThread.GetData(slot);
+		return cast _tls.Value;
 	}
 
-	function set_value(value:T):T {
-		NativeThread.SetData(slot, value);
-		return value;
+	function set_value(v:T):T {
+		_tls.Value = v;
+		return v;
 	}
 }

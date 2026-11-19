@@ -22,54 +22,82 @@
 
 package sys.net;
 
-import cs.system.Array;
-import cs.system.net.Dns;
-import cs.system.net.IPAddress;
-import cs.system.net.IPHostEntry;
-import cs.system.net.sockets.AddressFamily;
-import haxe.io.Bytes;
-import haxe.io.BytesInput;
-
-@:coreapi
 class Host {
-	public var hostEntry(default, null):IPHostEntry;
-	public var ipAddress(default, null):IPAddress;
-
 	public var host(default, null):String;
+	public var ip(default, null):Int;
 
-	public var ip(get, null):Int;
-
-	private function get_ip():Int {
-		return new BytesInput(Bytes.ofData(ipAddress.GetAddressBytes())).readInt32();
-	}
+	private var _ipAddress:Dynamic; // System.Net.IPAddress
 
 	public function new(name:String):Void {
 		host = name;
-		try{
-			hostEntry = Dns.GetHostEntry(host);
-			for (i in 0...hostEntry.AddressList.Length) {
-				if (hostEntry.AddressList[i].AddressFamily == InterNetwork) {
-					ipAddress = hostEntry.AddressList[i];
-					break;
+		resolve(name);
+	}
+
+	private function resolve(name:String):Void {
+		try {
+			// Try to parse as IP address first
+			var ipAddr:Dynamic = cs.Syntax.code("global::System.Net.IPAddress.Parse({0})", name);
+			_ipAddress = ipAddr;
+			setIpFromAddress(ipAddr);
+		} catch (e:Dynamic) {
+			// Not an IP address, resolve hostname
+			try {
+				var addresses:Dynamic = cs.Syntax.code("global::System.Net.Dns.GetHostAddresses({0})", name);
+				if (cs.Syntax.code("((global::System.Net.IPAddress[]){0}).Length", addresses) > 0) {
+					// Get the first IPv4 address if available
+					var len:Int = cs.Syntax.code("((global::System.Net.IPAddress[]){0}).Length", addresses);
+					for (i in 0...len) {
+						var addr:Dynamic = cs.Syntax.code("((global::System.Net.IPAddress[]){0})[{1}]", addresses, i);
+						var family:Int = cs.Syntax.code("(int)((global::System.Net.IPAddress){0}).AddressFamily", addr);
+						// AddressFamily.InterNetwork = 2 (IPv4)
+						if (family == 2) {
+							_ipAddress = addr;
+							setIpFromAddress(addr);
+							return;
+						}
+					}
+					// Fall back to first address
+					_ipAddress = cs.Syntax.code("((global::System.Net.IPAddress[]){0})[0]", addresses);
+					setIpFromAddress(_ipAddress);
+				} else {
+					throw "Could not resolve host: " + name;
 				}
-			}
-		}catch (e:Dynamic){
-			ipAddress = IPAddress.Any;
-			if (!IPAddress.TryParse(host, ipAddress)){
-				throw "Unknown host.";
+			} catch (ex:Dynamic) {
+				throw "Could not resolve host: " + name;
 			}
 		}
 	}
 
+	private function setIpFromAddress(addr:Dynamic):Void {
+		var bytes:Dynamic = cs.Syntax.code("((global::System.Net.IPAddress){0}).GetAddressBytes()", addr);
+		var len:Int = cs.Syntax.code("((byte[]){0}).Length", bytes);
+		if (len >= 4) {
+			// network byte order (big endian)
+			var b0:Int = cs.Syntax.code("(int)((byte[]){0})[0]", bytes);
+			var b1:Int = cs.Syntax.code("(int)((byte[]){0})[1]", bytes);
+			var b2:Int = cs.Syntax.code("(int)((byte[]){0})[2]", bytes);
+			var b3:Int = cs.Syntax.code("(int)((byte[]){0})[3]", bytes);
+			this.ip = b3 | (b2 << 8) | (b1 << 16) | (b0 << 24);
+		}
+	}
+
 	public function toString():String {
-		return ipAddress.ToString();
+		if (_ipAddress != null) {
+			return cs.Syntax.code("{0}.ToString()", _ipAddress);
+		}
+		return host;
 	}
 
 	public function reverse():String {
-		return hostEntry.HostName;
+		try {
+			var entry:Dynamic = cs.Syntax.code("global::System.Net.Dns.GetHostEntry({0})", _ipAddress);
+			return cs.Syntax.code("{0}.HostName", entry);
+		} catch (e:Dynamic) {
+			return host;
+		}
 	}
 
-	static public function localhost():String {
-		return Dns.GetHostName();
+	public static function localhost():String {
+		return cs.Syntax.code("global::System.Net.Dns.GetHostName()");
 	}
 }
