@@ -98,7 +98,7 @@ namespace haxe.lang
         /// Get a field by name. Subclasses should override this with a switch statement for AOT compatibility.
         /// Default implementation uses reflection as fallback.
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection - subclasses should override for AOT")]
 #endif
@@ -107,9 +107,9 @@ namespace haxe.lang
             // Default: use reflection (works in JIT, may fail in AOT for some types)
             var type = this.GetType();
             var field = type.GetField(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (field != null) return field.GetValue(this);
+            if (field != null) return global::haxe.lang.Runtime.unboxNull(field.GetValue(this));
             var prop = type.GetProperty(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (prop != null) return prop.GetValue(this);
+            if (prop != null) return global::haxe.lang.Runtime.unboxNull(prop.GetValue(this));
             return null;
         }
 
@@ -117,7 +117,7 @@ namespace haxe.lang
         /// Set a field by name. Subclasses should override this with a switch statement for AOT compatibility.
         /// Default implementation uses reflection as fallback.
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection - subclasses should override for AOT")]
 #endif
@@ -126,9 +126,9 @@ namespace haxe.lang
             // Default: use reflection (works in JIT, may fail in AOT for some types)
             var type = this.GetType();
             var field = type.GetField(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (field != null) { field.SetValue(this, value); return; }
+            if (field != null) { field.SetValue(this, global::haxe.lang.Runtime.boxNull(field.FieldType, value)); return; }
             var prop = type.GetProperty(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (prop != null) { prop.SetValue(this, value); return; }
+            if (prop != null) { prop.SetValue(this, global::haxe.lang.Runtime.boxNull(prop.PropertyType, value)); return; }
         }
 
         public virtual bool _hx_deleteField(string name)
@@ -140,7 +140,7 @@ namespace haxe.lang
         /// Get all instance field names. Subclasses override this with a hardcoded array in AOT mode.
         /// Default implementation uses reflection as fallback (works in JIT mode).
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection - subclasses should override for AOT")]
 #endif

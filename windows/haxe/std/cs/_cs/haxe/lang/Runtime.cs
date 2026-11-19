@@ -588,7 +588,7 @@ namespace haxe.lang
         /// Create a default value for the given type.
         /// AOT-safe: handles Null&lt;T&gt; without reflection by checking common types directly.
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2067",
             Justification = "Null<T> is a struct; parameterless struct constructors are intrinsic and always available")]
 #endif
@@ -637,7 +637,7 @@ namespace haxe.lang
         /// <summary>
         /// Create a Null&lt;T&gt; from a dynamic value, AOT-safe.
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2067",
             Justification = "Null<T> is a struct; parameterless struct constructors are intrinsic and always available")]
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2090",
@@ -706,11 +706,71 @@ namespace haxe.lang
         }
 
         /// <summary>
+        /// The value of a field read by reflection: a Null&lt;T&gt; comes out of
+        /// FieldInfo.GetValue in a box, which is never null. This gives its value, or null.
+        /// </summary>
+        public static object unboxNull(object value)
+        {
+            if (value is global::haxe.lang.INullValue n) return n.toDynamic();
+            return value;
+        }
+
+        /// <summary>
+        /// The file a path leads to: for a symbolic link, the file at the end of the
+        /// links, which is what stat() describes. Before .NET 6 (Unity) the link cannot
+        /// be resolved: the file is returned as it is, see fileLength().
+        /// </summary>
+        public static global::System.IO.FileInfo resolveFile(global::System.IO.FileInfo file)
+        {
+#if NET6_0_OR_GREATER
+            if (file.LinkTarget != null && file.ResolveLinkTarget(true) is global::System.IO.FileInfo target)
+                return target;
+#endif
+            return file;
+        }
+
+        /// <summary>
+        /// The size of a file. FileInfo.Length of a symbolic link is the size of the link
+        /// itself: opening the file follows the link on every runtime.
+        /// </summary>
+        public static long fileLength(global::System.IO.FileInfo file)
+        {
+            if ((file.Attributes & global::System.IO.FileAttributes.ReparsePoint) != 0)
+            {
+                try
+                {
+                    using (var stream = new global::System.IO.FileStream(file.FullName, global::System.IO.FileMode.Open, global::System.IO.FileAccess.Read, global::System.IO.FileShare.ReadWrite))
+                        return stream.Length;
+                }
+                catch (global::System.Exception)
+                {
+                    // a link to nothing, or a file that cannot be read: the size of the entry
+                }
+            }
+            return file.Length;
+        }
+
+        /// <summary>
+        /// The value to write by reflection to a field of the given type: a Null&lt;T&gt;
+        /// field takes a Null&lt;T&gt;, made here from the value or from null.
+        /// </summary>
+#if NET5_0_OR_GREATER
+        [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
+            Justification = "Fallback reflection; Haxe objects use _hx_setField in AOT")]
+#endif
+        public static object boxNull(global::System.Type type, object value)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(global::haxe.lang.Null<>))
+                return type.GetMethod("_ofDynamic").Invoke(null, new object[] { value });
+            return value;
+        }
+
+        /// <summary>
         /// Get a field from an object dynamically.
         /// For HaxeObject subclasses, uses _hx_getField (AOT-safe).
         /// For other objects, uses reflection (may not work in AOT for all types).
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection for non-Haxe objects; Haxe objects use _hx_getField")]
 #endif
@@ -741,11 +801,11 @@ namespace haxe.lang
 
             // Try field first
             var field = type.GetField(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (field != null) return field.GetValue(obj);
+            if (field != null) return unboxNull(field.GetValue(obj));
 
             // Try property
             var prop = type.GetProperty(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
-            if (prop != null) return prop.GetValue(obj);
+            if (prop != null) return unboxNull(prop.GetValue(obj));
 
             // Try method (e.g. the get_Item accessor of an indexer)
             return getNativeMethod(obj, type, name);
@@ -753,7 +813,7 @@ namespace haxe.lang
 
         // Kept out of getField: the lambda captures its arguments, and C# allocates the
         // capture when the method that declares it is entered, on every call.
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2070",
             Justification = "Fallback reflection for non-Haxe objects")]
 #endif
@@ -771,7 +831,7 @@ namespace haxe.lang
         /// For HaxeObject subclasses, uses _hx_setField (AOT-safe).
         /// For other objects, uses reflection (may not work in AOT for all types).
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection for non-Haxe objects; Haxe objects use _hx_setField")]
 #endif
@@ -792,7 +852,7 @@ namespace haxe.lang
             var field = type.GetField(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
             if (field != null)
             {
-                field.SetValue(obj, value);
+                field.SetValue(obj, boxNull(field.FieldType, value));
                 return value;
             }
 
@@ -800,7 +860,7 @@ namespace haxe.lang
             var prop = type.GetProperty(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
             if (prop != null)
             {
-                prop.SetValue(obj, value);
+                prop.SetValue(obj, boxNull(prop.PropertyType, value));
                 return value;
             }
 
@@ -812,7 +872,7 @@ namespace haxe.lang
         /// For HaxeObject subclasses, uses _hx_setField (AOT-safe).
         /// For other objects, uses reflection (may not work in AOT for all types).
         /// </summary>
-#if !NETSTANDARD
+#if NET5_0_OR_GREATER
         [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL2075",
             Justification = "Fallback reflection for non-Haxe objects; Haxe objects use _hx_setField")]
 #endif
@@ -833,7 +893,7 @@ namespace haxe.lang
             var field = type.GetField(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
             if (field != null)
             {
-                field.SetValue(obj, value);
+                field.SetValue(obj, boxNull(field.FieldType, value));
                 return value;
             }
 
@@ -841,7 +901,7 @@ namespace haxe.lang
             var prop = type.GetProperty(name, global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.Instance);
             if (prop != null)
             {
-                prop.SetValue(obj, value);
+                prop.SetValue(obj, boxNull(prop.PropertyType, value));
                 return value;
             }
 

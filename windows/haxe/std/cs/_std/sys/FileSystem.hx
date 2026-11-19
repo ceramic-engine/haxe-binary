@@ -47,14 +47,16 @@ class FileSystem {
 
 	public static function stat(path:String):FileStat {
 		if (File.Exists(path)) {
-			var fi = new FileInfo(path);
+			// A symbolic link is described by the file it leads to
+			var fi:FileInfo = cs.Syntax.code("global::haxe.lang.Runtime.resolveFile(new global::System.IO.FileInfo({0}))", path);
+			var length:haxe.Int64 = cs.Syntax.code("global::haxe.lang.Runtime.fileLength({0})", fi);
 			return {
 				gid: 0,
 				uid: 0,
 				atime: dateFromNative(fi.LastAccessTime),
 				mtime: dateFromNative(fi.LastWriteTime),
 				ctime: dateFromNative(fi.CreationTime),
-				size: cast(fi.Length, Int),
+				size: haxe.Int64.toInt(length),
 				dev: 0,
 				ino: 0,
 				nlink: 0,
@@ -90,11 +92,24 @@ class FileSystem {
 	public static function fullPath(relPath:String):String {
 		var fileInfo = new FileInfo(relPath);
 		var fullName = fileInfo.FullName;
-		// Resolve symlinks if the path is a symlink
-		var linkTarget:String = cs.Syntax.code("global::System.IO.File.ResolveLinkTarget({0}, true)?.FullName", fullName);
+		// Resolve symlinks if the path is a symlink. ResolveLinkTarget is .NET 6+ only:
+		// against .NET Standard 2.1 (Unity), the full path is returned as it is.
+		var linkTarget:String = cs.Syntax.code("
+#if NET6_0_OR_GREATER
+			global::System.IO.File.ResolveLinkTarget({0}, true)?.FullName
+#else
+			null
+#endif
+		", fullName);
 		if (linkTarget != null)
 			return linkTarget;
-		var dirLinkTarget:String = cs.Syntax.code("global::System.IO.Directory.ResolveLinkTarget({0}, true)?.FullName", fullName);
+		var dirLinkTarget:String = cs.Syntax.code("
+#if NET6_0_OR_GREATER
+			global::System.IO.Directory.ResolveLinkTarget({0}, true)?.FullName
+#else
+			null
+#endif
+		", fullName);
 		if (dirLinkTarget != null)
 			return dirLinkTarget;
 		return fullName;
